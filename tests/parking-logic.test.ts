@@ -42,7 +42,8 @@ describe('parking-logic 核心函數', () => {
 
     it('簡寫格式返回該樓層所有戶號', () => {
       const matches = findMatchingUnit('A1-05F', PARKING_DATA)
-      expect(matches.length).toBe(4)
+      // 新資料：每棟每樓層僅 1 戶
+      expect(matches.length).toBe(1)
       expect(matches.every(m => m.startsWith('A1-05F-'))).toBe(true)
     })
 
@@ -54,7 +55,7 @@ describe('parking-logic 核心函數', () => {
 
   describe('verifyCode', () => {
     it('正確驗證碼返回 ok', () => {
-      const result = verifyCode('A1-05F-01', '002692', PARKING_DATA)
+      const result = verifyCode('A1-05F-01', '288389', PARKING_DATA)
       expect(result.ok).toBe(true)
     })
 
@@ -116,14 +117,14 @@ describe('parking-logic 核心函數', () => {
   describe('getStats', () => {
     it('正確統計總數與綁定數', () => {
       const stats = getStats(PARKING_DATA)
-      expect(stats.total).toBe(120)
+      expect(stats.total).toBe(612)
       expect(stats.bound).toBe(0)
-      expect(stats.pending).toBe(120)
+      expect(stats.pending).toBe(612)
 
       bindPlate('A1-05F-01', 'ABC-1234', PARKING_DATA)
       const stats2 = getStats(PARKING_DATA)
       expect(stats2.bound).toBe(1)
-      expect(stats2.pending).toBe(119)
+      expect(stats2.pending).toBe(611)
     })
   })
 })
