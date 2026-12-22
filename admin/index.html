@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>管理員登入 - 太陽帝國機車位驗證系統</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #e2e8f0;
+    }
+    .login-container {
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 48px 40px;
+      width: 100%;
+      max-width: 400px;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+    }
+    .logo {
+      text-align: center;
+      margin-bottom: 32px;
+    }
+    .logo svg { width: 64px; height: 64px; color: #22d3ee; }
+    h1 { font-size: 1.5rem; font-weight: 600; text-align: center; margin-bottom: 8px; }
+    .subtitle { text-align: center; color: #94a3b8; font-size: 0.875rem; margin-bottom: 32px; }
+    .form-group { margin-bottom: 20px; }
+    label { display: block; font-size: 0.875rem; font-weight: 500; margin-bottom: 8px; color: #cbd5e1; }
+    input[type="password"] {
+      width: 100%;
+      padding: 12px 16px;
+      font-size: 1rem;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      color: #e2e8f0;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    input[type="password"]:focus {
+      outline: none;
+      border-color: #22d3ee;
+      box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.2);
+    }
+    .toggle-visibility { position: relative; }
+    .toggle-visibility button {
+      position: absolute;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      border: none;
+      color: #94a3b8;
+      cursor: pointer;
+      padding: 4px;
+    }
+    .btn {
+      width: 100%;
+      padding: 14px;
+      font-size: 1rem;
+      font-weight: 600;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%);
+      color: #0f172a;
+    }
+    .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(6, 182, 212, 0.3); }
+    .btn-primary:active { transform: translateY(0); }
+    .error-message {
+      background: rgba(239, 68, 68, 0.15);
+      border: 1px solid #ef4444;
+      color: #fca5a5;
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      margin-bottom: 20px;
+      display: none;
+    }
+    .error-message.show { display: block; animation: shake 0.4s ease; }
+    @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+    .hint { text-align: center; color: #64748b; font-size: 0.75rem; margin-top: 24px; }
+    .loading { display: none; text-align: center; }
+    .loading.show { display: block; }
+    .spinner {
+      width: 24px; height: 24px;
+      border: 3px solid #334155;
+      border-top-color: #22d3ee;
+      border-radius: 50%;
+      margin: 0 auto 12px;
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="login-container">
+    <div class="logo">
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+      </svg>
+    </div>
+    <h1>管理員後台</h1>
+    <p class="subtitle">太陽帝國社區機車位驗證系統</p>
+
+    <div id="errorMsg" class="error-message" role="alert"></div>
+
+    <form id="loginForm" novalidate>
+      <div class="form-group">
+        <label for="password">管理員密碼</label>
+        <div class="toggle-visibility">
+          <input type="password" id="password" name="password" autocomplete="current-password" required placeholder="請輸入管理員密碼" aria-describedby="pwdHint">
+          <button type="button" id="togglePwd" aria-label="顯示/隱藏密碼">
+            <svg id="eyeOpen" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:block;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg id="eyeClosed" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 114.24 4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+          </button>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary" id="submitBtn">進入後台</button>
+      <div id="loading" class="loading" role="status" aria-live="polite">
+        <div class="spinner"></div>
+        <span>驗證中...</span>
+      </div>
+    </form>
+
+    <p class="hint">預設密碼：<code id="defaultPwdHint">admin123</code>（請立即修改）</p>
+  </div>
+
+  <script>
+    // 管理員密碼雜湊 (SHA-256 of "admin123")
+    const ADMIN_PASSWORD_HASH = '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9';
+
+    const form = document.getElementById('loginForm');
+    const passwordInput = document.getElementById('password');
+    const toggleBtn = document.getElementById('togglePwd');
+    const eyeOpen = document.getElementById('eyeOpen');
+    const eyeClosed = document.getElementById('eyeClosed');
+    const errorMsg = document.getElementById('errorMsg');
+    const submitBtn = document.getElementById('submitBtn');
+    const loading = document.getElementById('loading');
+
+    // 切換密碼顯示
+    toggleBtn.addEventListener('click', () => {
+      const isPassword = passwordInput.type === 'password';
+      passwordInput.type = isPassword ? 'text' : 'password';
+      eyeOpen.style.display = isPassword ? 'none' : 'block';
+      eyeClosed.style.display = isPassword ? 'block' : 'none';
+      toggleBtn.setAttribute('aria-label', isPassword ? '隱藏密碼' : '顯示密碼');
+    });
+
+    // SHA-256 雜湊
+    async function sha256(str) {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(str);
+      const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    // 顯示錯誤
+    function showError(msg) {
+      errorMsg.textContent = msg;
+      errorMsg.classList.add('show');
+      passwordInput.style.borderColor = '#ef4444';
+    }
+
+    function clearError() {
+      errorMsg.classList.remove('show');
+      passwordInput.style.borderColor = '#334155';
+    }
+
+    // 表單送出
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearError();
+
+      const pwd = passwordInput.value.trim();
+      if (!pwd) {
+        showError('請輸入密碼');
+        passwordInput.focus();
+        return;
+      }
+
+      submitBtn.disabled = true;
+      loading.classList.add('show');
+      submitBtn.textContent = '';
+
+      try {
+        const hash = await sha256(pwd);
+        if (hash === ADMIN_PASSWORD_HASH) {
+          // 驗證成功，設定 session
+          sessionStorage.setItem('admin_auth', 'true');
+          sessionStorage.setItem('admin_login_time', Date.now().toString());
+          // 導向主看板
+          window.location.href = 'admin.html';
+        } else {
+          showError('密碼錯誤，請重試');
+          passwordInput.value = '';
+          passwordInput.focus();
+        }
+      } catch (err) {
+        showError('驗證失敗，請稍後再試');
+        console.error(err);
+      } finally {
+        submitBtn.disabled = false;
+        loading.classList.remove('show');
+        submitBtn.textContent = '進入後台';
+      }
+    });
+
+    // 輸入時清除錯誤
+    passwordInput.addEventListener('input', clearError);
+
+    // Enter 鍵送出
+    passwordInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') form.dispatchEvent(new Event('submit'));
+    });
+
+    // 自動聚焦
+    passwordInput.focus();
+  </script>
+</body>
+</html>
