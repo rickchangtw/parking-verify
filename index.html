@@ -88,7 +88,7 @@
             <div class="alert" id="alert1"></div>
             <div class="info-box">
                 <strong>📋 請輸入通知單上的資訊</strong><br>
-                戶號格式：A1-05F-01<br>
+                戶號格式：A1-05F-01 (或簡寫 A1-05F)<br>
                 驗證碼：6 位數字
             </div>
             
@@ -299,7 +299,7 @@ window.addEventListener('DOMContentLoaded', () => {
 // ==================== 資料插入 ====================
 document.querySelector('.logo').insertAdjacentHTML('afterbegin', `
     <div class="stats-box">
-        <p>📊 總住戶數: <strong>${Object.keys(PARKING_DATA).length}</strong> 
+        <p>📊 總住戶數: <strong>120</strong> 
            | ✅ 已驗證: <strong>${Object.keys(getStorage()).filter(k => getStorage()[k].plate).length}</strong></p>
     </div>
 `);
