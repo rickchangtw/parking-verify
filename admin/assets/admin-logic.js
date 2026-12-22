@@ -977,10 +977,9 @@ function setupSettings() {
     if (newPwd.length < 8) { showToast('密碼至少 8 字元', 'error'); return; }
     
     const hash = await sha256(newPwd);
-    // 更新登入頁的雜湊（需重新部署才生效，這裡僅示範）
-    // 實際應用建議將雜湊存於 GitHub Secrets 或環境變數
+    // 更新登入頁的雜湊：寫入 localStorage，登入頁 (index.html) 讀取同一 origin 的 localStorage 即可生效
     localStorage.setItem('admin_password_hash', hash);
-    showToast('密碼已更新（下次登入生效，需重新部署才能永久保存）', 'success');
+    showToast('密碼已更新，下次登入生效', 'success');
     closeModal('pwdModal');
     $('#pwdForm').reset();
   };
@@ -998,6 +997,7 @@ function setupSettings() {
     $('#auditRetention').onchange = (e) => {
       localStorage.setItem('audit_retention_days', e.target.value);
       showToast(`審計日誌保留期已設為 ${e.target.value} 天`, 'success');
+      broadcastUpdate('settings');
     };
 
     // Session 逾時開關
@@ -1113,7 +1113,7 @@ function startSync() {
         if (state.currentTab === 'dashboard') loadDashboard();
         else if (state.currentTab === 'audit') loadAudit();
       } else if (e.data.type === 'settings') {
-        // 同步間隔、審計保留期等設定變更
+        // 同步間隔、審計保留期、Session 逾時等設定變更
         const savedInterval = localStorage.getItem('sync_interval_ms');
         if (savedInterval) {
           $('#syncInterval').value = savedInterval;
@@ -1121,6 +1121,8 @@ function startSync() {
         }
         const savedRetention = localStorage.getItem('audit_retention_days');
         if (savedRetention) $('#auditRetention').value = savedRetention;
+        const savedTimeout = localStorage.getItem('session_timeout_enabled');
+        if (savedTimeout !== null) $('#sessionTimeoutToggle').checked = savedTimeout !== 'false';
         startSync();
         updateSyncStatus('connected');
       }
