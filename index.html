@@ -178,7 +178,7 @@ function showStep(step) {
 // 驗證函數
 function verifyCode() {
     hideAlert('alert1');
-    const unit_no = document.getElementById('unit_no').value.trim().toUpperCase();
+    let unit_no = document.getElementById('unit_no').value.trim().toUpperCase();
     const code = document.getElementById('code').value.trim();
     
     if (!unit_no || !code) {
@@ -186,24 +186,31 @@ function verifyCode() {
         return;
     }
     
+    // 支援簡寫格式：A1-05F -> 列出該樓層所有戶號供選擇
+    if (!PARKING_DATA[unit_no]) {
+        const matches = Object.keys(PARKING_DATA).filter(k => k.startsWith(unit_no + '-'));
+        if (matches.length === 1) {
+            unit_no = matches[0];
+        } else if (matches.length > 1) {
+            const options = matches.map(m => `<code>${m}</code>`).join('、');
+            showAlert('alert1', `戶號不完整，該樓層有 ${matches.length} 戶：${options}<br>請輸入完整戶號 (如 ${matches[0]})`);
+            return;
+        } else {
+            showAlert('alert1', '查無此戶號');
+            return;
+        }
+    }
+    
     const btn = event.target;
     btn.disabled = true; btn.textContent = '驗證中...';
     
-    // 前端驗證
     const entry = PARKING_DATA[unit_no];
-    if (!entry) {
-        showAlert('alert1', '查無此戶號');
-        btn.disabled = false; btn.textContent = '下一步：驗證';
-        return;
-    }
-    
     if (entry.code !== code) {
         showAlert('alert1', '驗證碼錯誤');
-        btn.disabled = false; btn.textContent = '下一步：驗證';
+        btn.disabled = false; btn.textContent = '驗證';
         return;
     }
     
-    // 檢查已綁定
     const storage = getStorage();
     if (storage[unit_no] && storage[unit_no].plate) {
         showResult({unit_no, name: entry.name, plate: storage[unit_no].plate, status: 'verified'});
