@@ -136,8 +136,9 @@
   </div>
 
   <script>
-    // 管理員密碼雜湊 (SHA-256 of "admin123")
-    const ADMIN_PASSWORD_HASH = '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9';
+    // 管理員密碼雜湊：優先讀取 localStorage，回退硬編碼預設值
+    const DEFAULT_PASSWORD_HASH = '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9';
+    const ADMIN_PASSWORD_HASH = localStorage.getItem('admin_password_hash') || DEFAULT_PASSWORD_HASH;
 
     const form = document.getElementById('loginForm');
     const passwordInput = document.getElementById('password');
