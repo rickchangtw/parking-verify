@@ -148,9 +148,14 @@ function showToast(message, type = 'info') {
     info: '<svg class="toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
   };
   toast.innerHTML = `${icons[type] || icons.info}<span class="toast-message">${message}</span><button class="toast-close" aria-label="關閉">&times;</button>`;
-  toast.querySelector('.toast-close').onclick = () => toast.remove();
+  const closeBtn = toast.querySelector('.toast-close');
+  const removeToast = () => {
+    toast.classList.add('toastLeaving');
+    toast.addEventListener('animationend', () => toast.remove(), { once: true });
+  };
+  closeBtn.onclick = removeToast;
   container.appendChild(toast);
-  setTimeout(() => toast.remove(), 5000);
+  setTimeout(removeToast, 5000);
 }
 
 function openModal(modalId) {
@@ -171,7 +176,10 @@ function checkAuth() {
   const loginTime = parseInt(sessionStorage.getItem(SESSION_KEY_LOGIN_TIME) || '0');
   const now = Date.now();
   
-  if (!authed || (now - loginTime > SESSION_TIMEOUT_MS)) {
+  // 檢查 Session 逾時開關是否啟用
+  const timeoutEnabled = localStorage.getItem('session_timeout_enabled') !== 'false';
+  
+  if (!authed || (timeoutEnabled && now - loginTime > SESSION_TIMEOUT_MS)) {
     sessionStorage.removeItem(SESSION_KEY_AUTH);
     sessionStorage.removeItem(SESSION_KEY_LOGIN_TIME);
     window.location.href = 'index.html';
@@ -386,14 +394,15 @@ function updateFloorOptions(selectedBuilding) {
 function renderHouseholdTable() {
   const tbody = $('#householdsTbody');
   const { filteredData, page, pageSize } = state.households;
-  const start = (page - 1) * pageSize;
-  const pageData = filteredData.slice(start, start + pageSize);
   
+  // pageSize = 0 表示顯示全部
+  const pageData = pageSize === 0 ? filteredData : filteredData.slice((page - 1) * pageSize, page * pageSize);
+
   if (!pageData.length) {
     tbody.innerHTML = '<tr class="loading-row"><td colspan="8">無符合資料</td></tr>';
     return;
   }
-  
+
   tbody.innerHTML = pageData.map(row => `
     <tr data-unit="${row.unit_no}">
       <td><code>${row.unit_no}</code></td>
@@ -442,6 +451,8 @@ function getStatusLabel(status) {
 }
 
 function getTotalPages(stateObj) {
+  // pageSize = 0 表示顯示全部
+  if (stateObj.pageSize === 0) return 1;
   return Math.ceil(stateObj.filteredData.length / stateObj.pageSize) || 1;
 }
 
@@ -486,6 +497,13 @@ function renderPagination(containerId, currentPage, totalPages, onPageChange) {
 
 // 戶籍篩選事件
 function setupHouseholdFilters() {
+  // 從 localStorage 恢復每頁筆數設定
+  const savedPageSize = localStorage.getItem('household_page_size');
+  if (savedPageSize !== null) {
+    state.households.pageSize = parseInt(savedPageSize);
+    $('#pageSizeSelect').value = savedPageSize;
+  }
+
   $('#filterBuilding').onchange = () => {
     state.households.filter.building = $('#filterBuilding').value;
     state.households.filter.floor = ''; // 重置樓層
@@ -511,7 +529,15 @@ function setupHouseholdFilters() {
       loadHouseholds();
     }, 300);
   };
-  
+
+  // 每頁筆數選擇（含「顯示全部」）
+  $('#pageSizeSelect').onchange = (e) => {
+    state.households.pageSize = parseInt(e.target.value);
+    state.households.page = 1;
+    localStorage.setItem('household_page_size', state.households.pageSize.toString());
+    loadHouseholds();
+  };
+
   // 排序
   $$('#householdsTable th[data-sort]').forEach(th => {
     th.onclick = () => {
@@ -547,8 +573,6 @@ function exportHouseholdsCSV() {
 // 驗證碼顯示切換
 function toggleCodeDisplay(btn) {
   const unit = btn.dataset.unit;
-  const codeSpan = document.querySelector(`.code-value[data-code]`); // 這行有問題，需修正
-  // 實際上應該找到對應 row 的 code-value
   const row = btn.closest('tr');
   const codeEl = row.querySelector('.code-value');
   const isMasked = codeEl.dataset.masked === 'true';
@@ -637,9 +661,11 @@ function doUnbind(unit_no) {
 // ============================================================
 function loadPlates() {
   applyPlateFilters();
+  $('#platesTbody').dataset.loading = 'true';
   renderPlateTable();
   renderPagination('platesPagination', state.plates.page, getTotalPages(state.plates), (p) => {
     state.plates.page = p;
+    $('#platesTbody').dataset.loading = 'true';
     renderPlateTable();
   });
 }
@@ -696,9 +722,26 @@ function renderPlateTable() {
   const { filteredData, page, pageSize } = state.plates;
   const start = (page - 1) * pageSize;
   const pageData = filteredData.slice(start, start + pageSize);
-  
+
   if (!pageData.length) {
     tbody.innerHTML = '<tr class="loading-row"><td colspan="6">無符合資料</td></tr>';
+    return;
+  }
+
+  // 顯示載入骨架屏（首次渲染時）
+  if (tbody.dataset.loading === 'true') {
+    tbody.innerHTML = Array.from({ length: 5 }, () => `
+      <tr class="skeleton-row">
+        <td><div class="skeleton skeleton-text"></div></td>
+        <td><div class="skeleton skeleton-text"></div></td>
+        <td><div class="skeleton skeleton-text"></div></td>
+        <td><div class="skeleton skeleton-badge"></div></td>
+        <td><div class="skeleton skeleton-text"></div></td>
+        <td></td>
+      </tr>
+    `).join('');
+    // 短暫延遲後渲染真實資料，提供視覺反饋
+    requestAnimationFrame(() => { tbody.dataset.loading = 'false'; renderPlateTable(); });
     return;
   }
   
@@ -798,9 +841,11 @@ function checkConflicts() {
 // ============================================================
 function loadAudit() {
   applyAuditFilters();
+  $('#auditTbody').dataset.loading = 'true';
   renderAuditTable();
   renderPagination('auditPagination', state.audit.page, getTotalPages(state.audit), (p) => {
     state.audit.page = p;
+    $('#auditTbody').dataset.loading = 'true';
     renderAuditTable();
   });
 }
@@ -831,12 +876,27 @@ function renderAuditTable() {
   const { filteredData, page, pageSize } = state.audit;
   const start = (page - 1) * pageSize;
   const pageData = filteredData.slice(start, start + pageSize);
-  
+
   if (!pageData.length) {
     tbody.innerHTML = '<tr class="loading-row"><td colspan="5">無符合記錄</td></tr>';
     return;
   }
-  
+
+  // 顯示載入骨架屏（首次渲染時）
+  if (tbody.dataset.loading === 'true') {
+    tbody.innerHTML = Array.from({ length: 5 }, () => `
+      <tr class="skeleton-row">
+        <td><div class="skeleton skeleton-text"></div></td>
+        <td><div class="skeleton skeleton-badge"></div></td>
+        <td><div class="skeleton skeleton-text"></div></td>
+        <td><div class="skeleton skeleton-text"></div></td>
+        <td><div class="skeleton skeleton-text skeleton-wide"></div></td>
+      </tr>
+    `).join('');
+    requestAnimationFrame(() => { tbody.dataset.loading = 'false'; renderAuditTable(); });
+    return;
+  }
+
   tbody.innerHTML = pageData.map(entry => `
     <tr>
       <td>${formatDateTime(entry.timestamp)}</td>
@@ -927,17 +987,27 @@ function setupSettings() {
   // 同步間隔
   $('#syncInterval').onchange = (e) => {
     state.syncInterval = parseInt(e.target.value);
+    localStorage.setItem('sync_interval_ms', state.syncInterval.toString());
     startSync();
     showToast(`同步間隔已設為 ${state.syncInterval / 1000} 秒`, 'success');
+    broadcastUpdate('settings');
   };
   
   // 審計保留期（這裡僅記錄設定，實際清理由定期任務執行）
-  $('#auditRetention').onchange = (e) => {
-    localStorage.setItem('audit_retention_days', e.target.value);
-    showToast(`審計日誌保留期已設為 ${e.target.value} 天`, 'success');
-  };
-  
-  // 重置所有綁定
+    $('#auditRetention').onchange = (e) => {
+      localStorage.setItem('audit_retention_days', e.target.value);
+      showToast(`審計日誌保留期已設為 ${e.target.value} 天`, 'success');
+    };
+
+    // Session 逾時開關
+    $('#sessionTimeoutToggle').onchange = (e) => {
+      const enabled = e.target.checked;
+      localStorage.setItem('session_timeout_enabled', enabled.toString());
+      showToast(enabled ? 'Session 逾時自動登出已啟用' : 'Session 逾時自動登出已停用', 'success');
+      broadcastUpdate('settings');
+    };
+
+    // 重置所有綁定
   $('#resetAllBtn').onclick = () => {
     $('#confirmModalMsg').textContent = '⚠️ 危險操作：將清除所有車牌綁定與驗證狀態（審計日誌保留）。確定要繼續嗎？';
     $('#confirmOk').onclick = () => doResetAll();
@@ -955,6 +1025,9 @@ function setupSettings() {
     $('#syncInterval').value = savedInterval;
     state.syncInterval = parseInt(savedInterval);
   }
+  // Session 逾時開關預設開啟
+  const timeoutEnabled = localStorage.getItem('session_timeout_enabled') !== 'false';
+  $('#sessionTimeoutToggle').checked = timeoutEnabled;
 }
 
 function doResetAll() {
@@ -1038,6 +1111,17 @@ function startSync() {
       } else if (e.data.type === 'audit') {
         if (state.currentTab === 'dashboard') loadDashboard();
         else if (state.currentTab === 'audit') loadAudit();
+      } else if (e.data.type === 'settings') {
+        // 同步間隔、審計保留期等設定變更
+        const savedInterval = localStorage.getItem('sync_interval_ms');
+        if (savedInterval) {
+          $('#syncInterval').value = savedInterval;
+          state.syncInterval = parseInt(savedInterval);
+        }
+        const savedRetention = localStorage.getItem('audit_retention_days');
+        if (savedRetention) $('#auditRetention').value = savedRetention;
+        startSync();
+        updateSyncStatus('connected');
       }
     };
   }
