@@ -1214,7 +1214,10 @@ function init() {
     };
   });
   $$('dialog.modal').forEach(modal => {
-    modal.onclick = (e) => { if (e.target === modal) modal.close(); };
+    modal.onclick = (e) => {
+      // 點擊遮罩層 (modal-backdrop) 或 dialog 本身時關閉
+      if (e.target === modal || e.target.classList.contains('modal-backdrop')) modal.close();
+    };
   });
   
   // 設定各分頁篩選
