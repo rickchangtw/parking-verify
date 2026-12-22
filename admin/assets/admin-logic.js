@@ -730,19 +730,19 @@ function renderPlateTable() {
 
   // 顯示載入骨架屏（首次渲染時）
   if (tbody.dataset.loading === 'true') {
-    tbody.innerHTML = Array.from({ length: 5 }, () => `
-      <tr class="skeleton-row">
-        <td><div class="skeleton skeleton-text"></div></td>
-        <td><div class="skeleton skeleton-text"></div></td>
-        <td><div class="skeleton skeleton-text"></div></td>
-        <td><div class="skeleton skeleton-badge"></div></td>
-        <td><div class="skeleton skeleton-text"></div></td>
-        <td></td>
-      </tr>
-    `).join('');
-    // 短暫延遲後渲染真實資料，提供視覺反饋
-    requestAnimationFrame(() => { tbody.dataset.loading = 'false'; renderPlateTable(); });
-    return;
+  tbody.innerHTML = Array.from({ length: 5 }, () => `
+    <tr class="skeleton-row">
+      <td><div class="skeleton skeleton-text"></div></td>
+      <td><div class="skeleton skeleton-text"></div></td>
+      <td><div class="skeleton skeleton-text"></div></td>
+      <td><div class="skeleton skeleton-badge"></div></td>
+      <td><div class="skeleton skeleton-text"></div></td>
+      <td></td>
+    </tr>
+  `).join('');
+  // 短暫延遲後渲染真實資料，提供視覺反饋（setTimeout 相容性優於 requestAnimationFrame）
+  setTimeout(() => { tbody.dataset.loading = 'false'; renderPlateTable(); }, 0);
+  return;
   }
   
   tbody.innerHTML = pageData.map(row => `
@@ -893,7 +893,8 @@ function renderAuditTable() {
         <td><div class="skeleton skeleton-text skeleton-wide"></div></td>
       </tr>
     `).join('');
-    requestAnimationFrame(() => { tbody.dataset.loading = 'false'; renderAuditTable(); });
+    // 短暫延遲後渲染真實資料，提供視覺反饋（setTimeout 相容性優於 requestAnimationFrame）
+    setTimeout(() => { tbody.dataset.loading = 'false'; renderAuditTable(); }, 0);
     return;
   }
 
