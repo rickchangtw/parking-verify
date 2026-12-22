@@ -1215,8 +1215,8 @@ function init() {
   });
   $$('dialog.modal').forEach(modal => {
     modal.onclick = (e) => {
-      // 點擊遮罩層 (modal-backdrop) 或 dialog 本身時關閉
-      if (e.target === modal || e.target.classList.contains('modal-backdrop')) modal.close();
+      // 點擊 modal-content 以外的區域（遮罩層、dialog 本身）時關閉
+      if (!e.target.closest('.modal-content')) modal.close();
     };
   });
   
