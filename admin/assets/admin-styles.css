@@ -634,6 +634,7 @@ kbd { font-family: var(--font-mono); font-size: 0.75em; background: var(--bg-ter
   justify-content: center;
   padding: var(--space-4);
 }
+.modal:not([open]) { display: none; }
 .modal[open] { animation: fadeIn 0.15s ease; }
 .modal-backdrop {
   position: absolute; inset: 0;
