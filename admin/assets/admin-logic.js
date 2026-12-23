@@ -1213,11 +1213,12 @@ function init() {
       if (modal) closeModal(modal.id);
     };
   });
+  // 點擊遮罩層關閉彈窗：綁定在 .modal-backdrop 上（相容 Safari/WebKit，原生 ::backdrop 不會傳播 click 事件）
   $$('dialog.modal').forEach(modal => {
-    modal.onclick = (e) => {
-      // 點擊 modal-content 以外的區域（遮罩層、dialog 本身）時關閉
-      if (!e.target.closest('.modal-content')) modal.close();
-    };
+    const backdrop = modal.querySelector('.modal-backdrop');
+    if (backdrop) {
+      backdrop.onclick = () => modal.close();
+    }
   });
   
   // 設定各分頁篩選
