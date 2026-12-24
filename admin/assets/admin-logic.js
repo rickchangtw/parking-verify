@@ -1520,7 +1520,9 @@ const TOTAL_SPOTS = 486;
 // 產生模擬已綁車牌住戶資料（比照正式流程）
 function generateTestUsers(count) {
   const units = Object.keys(PARKING_DATA);
-  const selected = units.slice(0, count);
+  // 隨機抽樣：確保測試資料分布在各建築棟
+  const shuffled = [...units].sort(() => Math.random() - 0.5);
+  const selected = shuffled.slice(0, count);
   const storage = getStorage();
   const now = new Date().toISOString();
 
