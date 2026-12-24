@@ -1031,6 +1031,30 @@ function setupSettings() {
   // Session 逾時開關預設開啟
   const timeoutEnabled = localStorage.getItem('session_timeout_enabled') !== 'false';
   $('#sessionTimeoutToggle').checked = timeoutEnabled;
+
+  // 抽籤診斷模擬：執行模擬抽籤
+  $('#runTestLotteryBtn').onclick = () => {
+    const count = parseInt($('#testUserCount').value) || 100;
+    if (count < 1 || count > 472) {
+      showToast('請輸入 1~472 的住戶數量', 'warning');
+      return;
+    }
+    runTestLottery(count);
+  };
+
+  // 清除測試資料
+  $('#clearTestDataBtn').onclick = () => {
+    $('#confirmModalMsg').textContent = '⚠️ 將清除所有標記為測試模式的模擬資料（戶號、車牌綁定、抽籤結果、審計記錄）。確定要繼續嗎？';
+    $('#confirmOk').onclick = () => { clearTestData(); closeModal('confirmModal'); };
+    openModal('confirmModal');
+  };
+
+  // 重置為正式環境
+  $('#resetToProductionBtn').onclick = () => {
+    $('#confirmModalMsg').textContent = '⚠️ 危險操作：將清除所有資料（包括正式登記與綁定資料），恢復空白正式環境。確定要繼續嗎？';
+    $('#confirmOk').onclick = () => { resetToProduction(); closeModal('confirmModal'); };
+    openModal('confirmModal');
+  };
 }
 
 function doResetAll() {
@@ -1431,6 +1455,9 @@ function init() {
   
   // 預設載入儀表板
   loadDashboard();
+
+  // 檢查殘留測試資料
+  checkTestDataRemnant();
 }
 
 // 啟動
@@ -1446,3 +1473,202 @@ window.addEventListener('beforeunload', () => {
 // ============================================================
 
 // Fixed excluded spots (private, reserved, scrapped): 335-342, 33-37, 109
+
+// ============================================================
+// 抽籤診斷模擬
+// ============================================================
+
+const TEST_MODE_KEY = 'parking_test_mode_records';
+const TOTAL_SPOTS = 486;
+
+// 產生模擬已綁車牌住戶資料（比照正式流程）
+function generateTestUsers(count) {
+  const units = Object.keys(PARKING_DATA);
+  const selected = units.slice(0, count);
+  const storage = getStorage();
+  const now = new Date().toISOString();
+
+  selected.forEach((unit, idx) => {
+    const plate = `TEST-${String(idx + 1).padStart(4, '0')}`;
+    storage[unit] = {
+      code: PARKING_DATA[unit].code,
+      verified_at: now,
+      plate: plate,
+      bound_at: now,
+      test_mode: true
+    };
+  });
+
+  setStorage(storage);
+
+  // 記錄測試資料索引（為了清除時能精確刪除）
+  const testRecords = JSON.parse(localStorage.getItem(TEST_MODE_KEY) || '[]');
+  testRecords.push({ count, units: selected, timestamp: now });
+  localStorage.setItem(TEST_MODE_KEY, JSON.stringify(testRecords));
+
+  return selected.length;
+}
+
+// 執行模擬抽籤並驗證（比照正式 runLottery 邏輯）
+function runTestLottery(count) {
+  // 先產生測試資料
+  const createdCount = generateTestUsers(count);
+
+  const storage = getStorage();
+  const verifiedUnits = Object.keys(storage).filter(u => storage[u].test_mode && storage[u].plate);
+
+  if (verifiedUnits.length === 0) {
+    showToast('沒有測試住戶資料，無法執行模擬抽籤', 'warning');
+    return;
+  }
+
+  // 可用車位池：486 - 14 排除車位
+  const userExcluded = getExcludedSpotsFromStorage();
+  const allExcluded = [...new Set([...FIXED_EXCLUDED_SPOTS, ...userExcluded])].sort((a, b) => a - b);
+  const allSpots = Array.from({length: TOTAL_SPOTS}, (_, i) => i + 1);
+  const availableSpots = allSpots.filter(s => !allExcluded.includes(s));
+
+  if (verifiedUnits.length > availableSpots.length) {
+    showToast(`測試住戶數 (${verifiedUnits.length}) 超過可用車位數 (${availableSpots.length})，請減少測試人數`, 'error');
+    return;
+  }
+
+  // Fisher-Yates 洗牌
+  const shuffled = [...availableSpots];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  // 分配車位並驗證
+  const results = [];
+  const assignedSet = new Set();
+  let pass = true;
+  const errors = [];
+
+  verifiedUnits.forEach((unit, i) => {
+    const spotNum = shuffled[i];
+    const formattedSpot = String(spotNum).padStart(3, '0');
+    assignedSet.add(spotNum);
+
+    // 驗證：車位未被排除
+    if (allExcluded.includes(spotNum)) {
+      pass = false;
+      errors.push(`${unit} 分配到排除車位 ${spotNum}`);
+    }
+    // 驗證：車位範圍 1~486
+    if (spotNum < 1 || spotNum > 486) {
+      pass = false;
+      errors.push(`${unit} 車位超出範圍 ${spotNum}`);
+    }
+    // 驗證：車位不重複
+    if (assignedSet.size !== i + 1) {
+      pass = false;
+      errors.push(`重複車位 ${spotNum}`);
+    }
+
+    // 寫入抽籤結果（標記為測試模式）
+    storage[unit].assigned_spot = spotNum;
+    storage[unit].lottery_time = new Date().toISOString();
+    storage[unit].lottery_mode = 'test';
+
+    results.push({
+      unit_no: unit,
+      name: PARKING_DATA[unit]?.name || '未知',
+      plate: storage[unit].plate,
+      assigned_spot: formattedSpot,
+      excluded: allExcluded.includes(spotNum)
+    });
+  });
+
+  setStorage(storage);
+  broadcastUpdate('bindings');
+
+  // 記錄模擬抽籤審計
+  addAuditEntry(AUDIT_TYPES.LOTTERY_RUN, 'ALL', 'admin_test', {
+    count: results.length,
+    mode: 'test_simulation',
+    excluded_count: allExcluded.length,
+    excluded_list: allExcluded.join(',')
+  });
+
+  // 顯示結果
+  const resultArea = $('#testResultArea');
+  const resultOutput = $('#testResultOutput');
+  resultArea.style.display = 'block';
+
+  const summary = `
+模擬抽籤測試報告
+==================
+測試住戶數：${results.length}
+可用車位數：${availableSpots.length} (486 - ${allExcluded.length} 排除)
+分配車位數：${assignedSet.size}
+車位範圍：001 ~ 486
+排除車位：${allExcluded.join(', ')}
+重複檢查：${assignedSet.size === results.length ? '通過 (無重複)' : '失敗'}
+排除檢查：${errors.filter(e => e.includes('排除')).length === 0 ? '通過 (無排除車位被分配)' : '失敗'}
+範圍檢查：${errors.filter(e => e.includes('範圍')).length === 0 ? '通過 (全在 1~486)' : '失敗'}
+整體結果：${pass ? '✅ 全部通過' : '❌ 發現錯誤'}
+${errors.length > 0 ? '\n錯誤詳情：\n' + errors.join('\n') : ''}
+
+前 10 筆分配結果：
+${results.slice(0, 10).map(r => `  ${r.unit_no} ${r.name} ${r.plate} → ${r.assigned_spot}`).join('\n')}
+${results.length > 10 ? `  ... 共 ${results.length} 筆` : ''}
+  `.trim();
+
+  resultOutput.textContent = summary;
+  showToast(`模擬抽籤完成：${results.length} 筆，${pass ? '全部通過' : '有錯誤'}`, pass ? 'success' : 'error');
+
+  // 寫回 dashboard 統計
+  loadDashboard();
+  loadHouseholds();
+  loadPlates();
+}
+
+// 清除所有測試模式資料
+function clearTestData() {
+  const storage = getStorage();
+  let removed = 0;
+
+  for (const unit of Object.keys(storage)) {
+    if (storage[unit].test_mode) {
+      delete storage[unit];
+      removed++;
+    }
+  }
+
+  setStorage(storage);
+  localStorage.removeItem(TEST_MODE_KEY);
+  broadcastUpdate('bindings');
+  addAuditEntry(AUDIT_TYPES.CODE_REVOKED, 'ALL', 'admin_test', { action: 'clear_test_data', removed_count: removed });
+
+  $('#testResultArea').style.display = 'none';
+  showToast(`已清除 ${removed} 筆測試資料`, 'success');
+  loadDashboard();
+  loadHouseholds();
+  loadPlates();
+}
+
+// 重置為正式環境（清除所有資料）
+function resetToProduction() {
+  setStorage({});
+  localStorage.removeItem(TEST_MODE_KEY);
+  localStorage.removeItem('parking_lottery_excluded');
+  broadcastUpdate('bindings');
+  addAuditEntry(AUDIT_TYPES.CODE_REVOKED, 'ALL', 'admin_test', { action: 'reset_to_production' });
+
+  $('#testResultArea').style.display = 'none';
+  showToast('已重置為正式環境（所有資料清空）', 'success');
+  loadDashboard();
+  loadHouseholds();
+  loadPlates();
+}
+
+// 初始化時檢查是否有殘留測試資料，提示管理員
+function checkTestDataRemnant() {
+  const storage = getStorage();
+  const testCount = Object.keys(storage).filter(u => storage[u].test_mode).length;
+  if (testCount > 0) {
+    showToast(`偵測到 ${testCount} 筆測試模式資料，建議於「抽籤診斷模擬」中清除後再進行正式抽籤`, 'warning');
+  }
+}

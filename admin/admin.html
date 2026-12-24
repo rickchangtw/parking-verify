@@ -410,6 +410,32 @@
           </div>
         </section>
 
+        <section class="card" aria-labelledby="diagnosticTitle">
+          <header class="card-header"><h2 id="diagnosticTitle">抽籤診斷模擬</h2></header>
+          <div class="setting-item diagnostic">
+            <div class="setting-info">
+              <h3>模擬抽籤測試</h3>
+              <p>產生模擬已綁車牌住戶資料並執行抽籤驗證，比照正式流程執行。測試資料標記為 <code>test_mode</code>，不影響正式資料。</p>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:0.75rem;">
+              <div style="display:flex; align-items:center; gap:0.5rem;">
+                <label style="font-weight:600; min-width:120px;">測試住戶數量</label>
+                <input type="number" id="testUserCount" min="1" max="472" value="100" style="width:120px; padding:0.4rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
+                <span style="font-size:0.85em; color:var(--text-muted);">（最大 472，即 486 車位減 14 個排除車位）</span>
+              </div>
+              <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                <button class="btn btn-primary" id="runTestLotteryBtn">執行模擬抽籤</button>
+                <button class="btn btn-secondary" id="clearTestDataBtn">清除測試資料</button>
+                <button class="btn btn-danger" id="resetToProductionBtn">重置為正式環境</button>
+              </div>
+              <div id="testResultArea" style="margin-top:1rem; display:none;">
+                <h4>測試結果</h4>
+                <pre id="testResultOutput" style="background:var(--card); border:1px solid var(--border); border-radius:var(--radius-sm); padding:0.75rem; font-size:0.85rem; overflow-x:auto; color:var(--foreground);"></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section class="card" aria-labelledby="dangerZoneTitle">
           <header class="card-header"><h2 id="dangerZoneTitle">危險區</h2></header>
           <div class="setting-item danger">
