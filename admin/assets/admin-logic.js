@@ -98,6 +98,29 @@ function getStorage() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY_BINDINGS) || '{}'); }
   catch { return {}; }
 }
+// 資料遷移：支援舊版 assigned_spot 單一值 轉換為新版 assigned_spots 陣列
+(function migrateStorageFormat() {
+  const raw = localStorage.getItem(STORAGE_KEY_BINDINGS);
+  if (!raw) return;
+  let storage = JSON.parse(raw);
+  let changed = false;
+  for (const unit of Object.keys(storage)) {
+    if (storage[unit].assigned_spot && !storage[unit].assigned_spots) {
+      // 將舊的單一 assigned_spot 轉換為 assigned_spots 陣列
+      storage[unit].assigned_spots = [
+        { spot: storage[unit].assigned_spot, lottery_time: storage[unit].lottery_time || '', mode: storage[unit].lottery_mode || 'official' }
+      ];
+      delete storage[unit].assigned_spot;
+      changed = true;
+    }
+    // 確保 assigned_spots 為陣列
+    if (storage[unit].assigned_spots && !Array.isArray(storage[unit].assigned_spots)) {
+      storage[unit].assigned_spots = [{ spot: storage[unit].assigned_spots, lottery_time: '', mode: 'official' }];
+      changed = true;
+    }
+  }
+  if (changed) localStorage.setItem(STORAGE_KEY_BINDINGS, JSON.stringify(storage));
+})();
 
 function setStorage(data) {
   localStorage.setItem(STORAGE_KEY_BINDINGS, JSON.stringify(data));
@@ -343,6 +366,10 @@ function applyHouseholdFilters() {
         bound_at: binding?.bound_at || '',
         building: buildingLabel,
         floor: floorLabel,
+        // 抽籤車位：支援多次抽籤，顯示所有車位編號
+        assigned_spots: (binding?.assigned_spots || []).map(a => a.spot.toString().padStart(3, '0')).join(', ') || '',
+        assigned_spot: binding?.assigned_spot ? binding.assigned_spot.padStart(3, '0') : '',
+        lottery_time: binding?.lottery_time || '',
       };
     })
     .filter(row => {
@@ -418,6 +445,7 @@ function renderHouseholdTable() {
       </td>
       <td>${formatDateTime(row.verified_at)}</td>
       <td>${formatDateTime(row.bound_at)}</td>
+      <td class="spots-cell">${row.assigned_spots ? `<span class="spot-badge">${row.assigned_spots}</span>` : '—'}</td>
       <td>
         <div class="action-group">
           ${row.status === 'bound' ? `
@@ -685,7 +713,7 @@ function applyPlateFilters() {
       plate = binding.plate;
       plateStatus = 'bound';
     }
-    return { unit_no, name: data.name, plate, status: plateStatus, bound_at: binding?.bound_at || '' };
+    return { unit_no, name: data.name, plate, status: plateStatus, bound_at: binding?.bound_at || '', assigned_spots: (binding?.assigned_spots || []).map(a => a.spot.toString().padStart(3, '0')).join(', ') || '' };
   });
   
   // 檢測衝突
@@ -726,7 +754,7 @@ function renderPlateTable() {
   const pageData = filteredData.slice(start, start + pageSize);
 
   if (!pageData.length) {
-    tbody.innerHTML = '<tr class="loading-row"><td colspan="6">無符合資料</td></tr>';
+    tbody.innerHTML = '<tr class="loading-row"><td colspan="7">無符合資料</td></tr>';
     return;
   }
 
@@ -754,6 +782,7 @@ function renderPlateTable() {
       <td>${row.plate || '<span style="color:var(--text-disabled)">—</span>'}</td>
       <td><span class="badge badge-${row.status}">${getPlateStatusLabel(row.status)}</span></td>
       <td>${formatDateTime(row.bound_at)}</td>
+      <td class="spots-cell">${row.assigned_spots ? `<span class="spot-badge">${row.assigned_spots}</span>` : '—'}</td>
       <td>
         <div class="action-group">
           ${row.status === 'bound' || row.status === 'conflict' ? `
@@ -1248,9 +1277,16 @@ function runLottery() {
       timestamp: new Date().toISOString()
     });
     
-    // Store assignment in localStorage
+    // Store assignment in localStorage (支援多次抽籤，累積車位)
     if (!storage[unit]) storage[unit] = {};
-    storage[unit].assigned_spot = spot;
+    if (!storage[unit].assigned_spots) storage[unit].assigned_spots = [];
+    storage[unit].assigned_spots.push({ 
+      spot: spot, 
+      lottery_time: new Date().toISOString(), 
+      mode: 'official'
+    });
+    // 同步最後一次抽中的車位給向後相容的 assigned_spot 欄位
+    storage[unit].assigned_spot = spot.toString().padStart(3, '0');
     storage[unit].lottery_time = new Date().toISOString();
   }
   
@@ -1568,7 +1604,12 @@ function runTestLottery(count) {
     }
 
     // 寫入抽籤結果（標記為測試模式）
-    storage[unit].assigned_spot = spotNum;
+    if (!storage[unit].assigned_spots) storage[unit].assigned_spots = [];
+    storage[unit].assigned_spots.push({ 
+      spot: spotNum, 
+      lottery_time: new Date().toISOString(), 
+      mode: 'test'
+    });
     storage[unit].lottery_time = new Date().toISOString();
     storage[unit].lottery_mode = 'test';
 
@@ -1632,8 +1673,21 @@ function clearTestData() {
 
   for (const unit of Object.keys(storage)) {
     if (storage[unit].test_mode) {
-      delete storage[unit];
-      removed++;
+      // 移除 assigned_spots 中的測試模式項目
+      if (storage[unit].assigned_spots && Array.isArray(storage[unit].assigned_spots)) {
+        const before = storage[unit].assigned_spots.length;
+        storage[unit].assigned_spots = storage[unit].assigned_spots.filter(s => s.mode !== 'test');
+        const removedSpots = before - storage[unit].assigned_spots.length;
+        if (removedSpots > 0) removed += removedSpots;
+      }
+      // 如果沒有正式車位資料，刪除整個單元
+      if (!storage[unit].assigned_spots || storage[unit].assigned_spots.length === 0) {
+        delete storage[unit];
+      } else {
+        // 保留正式車位資料，移除 test_mode 標記
+        delete storage[unit].test_mode;
+        delete storage[unit].lottery_mode;
+      }
     }
   }
 
