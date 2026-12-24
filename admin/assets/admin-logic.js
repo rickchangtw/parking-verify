@@ -1153,6 +1153,24 @@ function updateSyncStatus(status) {
 // ============================================================
 // 抽籤功能
 // ============================================================
+// 預設不參加抽籤的車位編號（固定排除）：
+// - 335~342 號：專用幾車位 (8 個)
+// - 33~37 號：保留幾車位 (5 個)
+// - 109 號：塗銷幾車位 (1 個)
+const FIXED_EXCLUDED_SPOTS = [335, 336, 337, 338, 339, 340, 341, 342, 33, 34, 35, 36, 37, 109];
+
+// 從 localStorage 讀取使用者新增的排除車號（以逗號分隔的字串）
+function getExcludedSpotsFromStorage() {
+  const stored = localStorage.getItem('parking_lottery_excluded');
+  if (!stored) return [];
+  return stored.split(',').map(s => parseInt(s.trim())).filter(s => !isNaN(s));
+}
+
+// 儲存使用者新增的排除車號到 localStorage
+function saveExcludedSpotsToStorage(excluded) {
+  localStorage.setItem('parking_lottery_excluded', excluded.filter(s => s > 0).join(','));
+}
+
 function runLottery() {
   const storage = getStorage();
   const verifiedUnits = Object.keys(storage).filter(u => storage[u].plate && storage[u].bound_at);
@@ -1162,33 +1180,53 @@ function runLottery() {
     return;
   }
   
-  // 取得所有機車位選項（從 PARKING_DATA 中生成）
+  // 產生 001~486 的車位編號
+  const totalSpots = 486;
   const allSpots = [];
-  for (const unit_no of Object.keys(PARKING_DATA)) {
-    // 為每個單位生成一個預設車位編號
-    const spotKey = `spot_${unit_no}`;
-    allSpots.push({ unit_no, spotKey });
+  for (let i = 1; i <= totalSpots; i++) {
+    allSpots.push(i);
   }
   
-  // Shuffle spots using Fisher-Yates
-  const shuffled = [...allSpots].sort(() => Math.random() - 0.5);
+  // 合併固定排除 + 使用者新增排除
+  const fixedExcluded = FIXED_EXCLUDED_SPOTS;
+  const userExcluded = getExcludedSpotsFromStorage();
+  const allExcluded = [...new Set([...fixedExcluded, ...userExcluded])].sort((a, b) => a - b);
+  
+  // 過濾掉排除的車位
+  const availableSpots = allSpots.filter(s => !allExcluded.includes(s));
+  
+  if (availableSpots.length === 0) {
+    showToast('所有車位都已被排除，無法抽籤', 'error');
+    return;
+  }
+  
+  // 檢查已綁車輛戶數是否超過可用車位
+  const availableCount = verifiedUnits.length;
+  if (availableCount > availableSpots.length) {
+    showToast(`已綁車牌住戶數 (${availableCount}) 超過可用車位數 (${availableSpots.length})，請先解除部分綁定或調整排除設定`, 'error');
+    return;
+  }
+  
+  // Shuffle available spots using Fisher-Yates (隨機打亂)
+  // 簡易洗牌：使用 Math.random sort
+  const shuffled = [...availableSpots].sort(() => Math.random() - 0.5);
   
   // Assign spots to verified units
   const results = [];
-  for (let i = 0; i < Math.min(verifiedUnits.length, shuffled.length); i++) {
+  for (let i = 0; i < availableCount; i++) {
     const unit = verifiedUnits[i];
     const spot = shuffled[i];
     results.push({
       unit_no: unit,
       name: PARKING_DATA[unit]?.name || '未知',
       plate: storage[unit].plate,
-      assigned_spot: spot.spotKey,
+      assigned_spot: spot.toString().padStart(3, '0'),  // 格式化為 001, 002, etc.
       timestamp: new Date().toISOString()
     });
     
     // Store assignment in localStorage
     if (!storage[unit]) storage[unit] = {};
-    storage[unit].assigned_spot = spot.spotKey;
+    storage[unit].assigned_spot = spot;
     storage[unit].lottery_time = new Date().toISOString();
   }
   
@@ -1198,7 +1236,9 @@ function runLottery() {
   // 記錄抽籤審計
   addAuditEntry(AUDIT_TYPES.LOTTERY_RUN, 'ALL', 'admin', { 
     count: results.length, 
-    method: 'random_assignment' 
+    method: 'random_assignment',
+    excluded_count: allExcluded.length,
+    excluded_list: allExcluded.slice(0, 20).concat(allExcluded.length > 20 ? [`... 共 ${allExcluded.length} 個`] : [])
   });
   
   // 顯示結果 Modal
@@ -1207,6 +1247,8 @@ function runLottery() {
   // 回傳結果供後續處理
   return results;
 }
+
+// ... (其餘函數保持不變)
 
 function showLotteryResults(results) {
   // 建立抽籤結果彈窗
@@ -1399,3 +1441,8 @@ window.addEventListener('beforeunload', () => {
   if (state.syncTimer) clearInterval(state.syncTimer);
   if (state.broadcastChannel) state.broadcastChannel.close();
 });
+// ============================================================
+// Excluded spot management
+// ============================================================
+
+// Fixed excluded spots (private, reserved, scrapped): 335-342, 33-37, 109

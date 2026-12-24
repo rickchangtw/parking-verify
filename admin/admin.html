@@ -391,6 +391,25 @@
           </div>
         </section>
 
+        <section class="card" aria-labelledby="lotterySettingsTitle">
+          <header class="card-header"><h2 id="lotterySettingsTitle">抽籤設定</h2></header>
+          <div class="setting-item">
+            <div class="setting-info">
+              <h3>排除車位編號</h3>
+              <p>以下車位將不參與抽籤：335-342（專用）、33-37（保留）、109（退爛）<br>
+              <span style="font-size:0.9em; color:var(--text-muted);">請在下方輸入額外要排除的車位編號（以換行或逗號分隔）</span>
+            </div>
+            <textarea id="excludedSpotsInput" rows="3" style="width:100%; font-family:monospace; font-size:0.9rem; padding:0.5rem; border:1px solid var(--border); border-radius:var(--radius-sm);"></textarea>
+          </div>
+          <div class="setting-item">
+            <div class="setting-info">
+              <h3>管理排除車位</h3>
+              <p>點擊按鈕檢視或編輯排除列表</p>
+            </div>
+            <button class="btn btn-secondary" id="manageExcludedSpotsBtn">管理排除車位</button>
+          </div>
+        </section>
+
         <section class="card" aria-labelledby="dangerZoneTitle">
           <header class="card-header"><h2 id="dangerZoneTitle">危險區</h2></header>
           <div class="setting-item danger">
