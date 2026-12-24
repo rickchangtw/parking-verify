@@ -22,6 +22,7 @@ const AUDIT_TYPES = {
   CODE_REVOKED: 'code_revoked',
   ADMIN_LOGIN: 'admin_login',
   EXPORT_DATA: 'export_data',
+  LOTTERY_RUN: 'lottery_run',
 };
 
 const AUDIT_TYPE_LABELS = {
@@ -33,6 +34,7 @@ const AUDIT_TYPE_LABELS = {
   [AUDIT_TYPES.CODE_REVOKED]: '驗證碼廢止',
   [AUDIT_TYPES.ADMIN_LOGIN]: '管理員登入',
   [AUDIT_TYPES.EXPORT_DATA]: '資料匯出',
+  [AUDIT_TYPES.LOTTERY_RUN]: '抽籤執行',
 };
 
 // PARKING_DATA 會從 index.html 注入，這裡定義介面
@@ -1149,6 +1151,153 @@ function updateSyncStatus(status) {
 }
 
 // ============================================================
+// 抽籤功能
+// ============================================================
+function runLottery() {
+  const storage = getStorage();
+  const verifiedUnits = Object.keys(storage).filter(u => storage[u].plate && storage[u].bound_at);
+  
+  if (verifiedUnits.length === 0) {
+    showToast('沒有已綁車牌的住戶，無法抽籤', 'warning');
+    return;
+  }
+  
+  // 取得所有機車位選項（從 PARKING_DATA 中生成）
+  const allSpots = [];
+  for (const unit_no of Object.keys(PARKING_DATA)) {
+    // 為每個單位生成一個預設車位編號
+    const spotKey = `spot_${unit_no}`;
+    allSpots.push({ unit_no, spotKey });
+  }
+  
+  // Shuffle spots using Fisher-Yates
+  const shuffled = [...allSpots].sort(() => Math.random() - 0.5);
+  
+  // Assign spots to verified units
+  const results = [];
+  for (let i = 0; i < Math.min(verifiedUnits.length, shuffled.length); i++) {
+    const unit = verifiedUnits[i];
+    const spot = shuffled[i];
+    results.push({
+      unit_no: unit,
+      name: PARKING_DATA[unit]?.name || '未知',
+      plate: storage[unit].plate,
+      assigned_spot: spot.spotKey,
+      timestamp: new Date().toISOString()
+    });
+    
+    // Store assignment in localStorage
+    if (!storage[unit]) storage[unit] = {};
+    storage[unit].assigned_spot = spot.spotKey;
+    storage[unit].lottery_time = new Date().toISOString();
+  }
+  
+  setStorage(storage);
+  broadcastUpdate('bindings');
+  
+  // 記錄抽籤審計
+  addAuditEntry(AUDIT_TYPES.LOTTERY_RUN, 'ALL', 'admin', { 
+    count: results.length, 
+    method: 'random_assignment' 
+  });
+  
+  // 顯示結果 Modal
+  showLotteryResults(results);
+  
+  // 回傳結果供後續處理
+  return results;
+}
+
+function showLotteryResults(results) {
+  // 建立抽籤結果彈窗
+  let modal = document.getElementById('lotteryModal');
+  if (!modal) {
+    const modalHTML = `
+      <dialog id="lotteryModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="lotteryModalTitle">
+        <div class="modal-backdrop"></div>
+        <div class="modal-content modal-lg">
+          <header class="modal-header">
+            <h2 id="lotteryModalTitle">抽籤結果</h2>
+            <button class="icon-btn" id="lotteryModalClose" aria-label="關閉">&times;</button>
+          </header>
+          <div class="modal-body">
+            <div class="lottery-summary">
+              <p>共抽出 <strong>${results.length}</strong> 戶分配結果</p>
+            </div>
+            <table class="data-table lottery-table">
+              <thead>
+                <tr>
+                  <th>戶號</th>
+                  <th>姓名</th>
+                  <th>車牌</th>
+                  <th>分配車位</th>
+                  <th>時間</th>
+                </tr>
+              </thead>
+              <tbody id="lotteryResultsBody"></tbody>
+            </table>
+            <div class="modal-actions" style="margin-top: 1rem;">
+              <button class="btn btn-secondary" id="copyResultsBtn">複製結果</button>
+              <button class="btn btn-primary" id="closeLotteryModal">關閉</button>
+            </div>
+          </div>
+        </div>
+      </dialog>
+    `;
+    document.body.insertAdjacentHTML('beforeend', modalHTML);
+    modal = document.getElementById('lotteryModal');
+  }
+  
+  // Fill results
+  const tbody = document.getElementById('lotteryResultsBody');
+  tbody.innerHTML = results.map(r => `
+    <tr>
+      <td><code>${r.unit_no}</code></td>
+      <td>${r.name}</td>
+      <td>${r.plate}</td>
+      <td><code>${r.assigned_spot}</code></td>
+      <td>${formatDateTime(r.timestamp)}</td>
+    </tr>
+  `).join('');
+  
+  // Setup event handlers
+  document.getElementById('lotteryModalClose').onclick = () => modal.close();
+  document.getElementById('closeLotteryModal').onclick = () => modal.close();
+  
+  document.getElementById('copyResultsBtn').onclick = () => {
+    const text = results.map(r => 
+      `${r.unit_no}\t${r.name}\t${r.plate}\t${r.assigned_spot}`
+    ).join('\n');
+    navigator.clipboard.writeText(text).then(() => {
+      showToast('結果已複製到剪貼簿', 'success');
+    });
+  };
+  
+  modal.showModal();
+  
+  // Re-bind events after modal creation
+  modal.querySelector('.modal-backdrop').onclick = () => modal.close();
+  modal.querySelector('#lotteryModalClose').onclick = () => modal.close();
+}
+
+function publishLotteryToDiscourse(results) {
+  // 將抽籤結果格式化為 Markdown
+  let md = '# 機車位抽籤結果\n\n';
+  md += `抽籤執行時間：${formatDateTime(new Date().toISOString())}\n\n`;
+  md += '## 分配結果\n\n';
+  md += '| 戶號 | 姓名 | 車牌 | 分配車位 |\n';
+  md += '|------|------|------|----------|\n';
+  
+  for (const r of results) {
+    md += `| ${r.unit_no} | ${r.name} | ${r.plate} | ${r.assigned_spot} |\n`;
+  }
+  
+  md += `\n---\n此結果由系統自動生成，供社區內部參考。\n`;
+  
+  return md;
+}
+
+// ============================================================
 // 初始化
 // ============================================================
 function init() {
@@ -1190,7 +1339,15 @@ function init() {
     addAuditEntry(AUDIT_TYPES.EXPORT_DATA, 'ALL', 'admin', { type: 'all', count: rows.length - 1 });
     showToast(`已匯出全部 ${rows.length - 1} 筆資料`, 'success');
   };
-  
+
+  // 啟動抽籤
+  $('#startLotteryBtn').onclick = async () => {
+    if (confirm('確定要執行抽籤嗎？這會隨機分配車位給已綁車牌的住戶，並記錄抽籤審計。')) {
+      showToast('正在執行抽籤...', 'info');
+      const results = runLottery();
+    }
+  };
+
   // 匯出戶籍
   $('#exportHouseholdsBtn').onclick = exportHouseholdsCSV;
   

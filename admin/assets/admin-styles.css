@@ -274,6 +274,12 @@ kbd { font-family: var(--font-mono); font-size: 0.75em; background: var(--bg-ter
   border-color: var(--accent-red);
 }
 .btn-danger:hover:not(:disabled) { background: #dc2626; box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3); }
+.btn-warning {
+  background: var(--accent-amber);
+  color: var(--bg-primary);
+  border-color: var(--accent-amber);
+}
+.btn-warning:hover:not(:disabled) { background: #f59e0b; box-shadow: 0 4px 12px rgba(245, 158, 11, 0.3); }
 
 /* ============================================================
    統計卡片
@@ -762,4 +768,13 @@ kbd { font-family: var(--font-mono); font-size: 0.75em; background: var(--bg-ter
   .data-table { font-size: 10pt; }
   .data-table th { background: #f1f5f9 !important; color: #0f172a !important; }
   .stat-card { break-inside: avoid; }
+
+/* ============================================================
+   小型 Modal (抽籤結果)
+   ============================================================ */
+.modal.sm { max-width: 600px; }
+.modal-lg { max-width: 700px; }
+.lottery-table { font-size: 0.75rem; }
+.lottery-table th, .lottery-table td { padding: var(--space-2) var(--space-3); }
+.lottery-summary { margin-bottom: var(--space-4); padding: var(--space-3); background: var(--bg-tertiary); border-radius: var(--radius-md); }
 }
