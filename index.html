@@ -78,12 +78,26 @@
         </div>
         
         <div class="step-indicator">
-            <div class="step-dot" id="dot1"></div>
-            <div class="step-dot" id="dot2"></div>
-            <div class="step-dot" id="dot3"></div>
-        </div>
-        
-        <!-- 步驟 1：輸入驗證碼 -->
+                    <div class="step-dot" id="dot1"></div>
+                    <div class="step-dot" id="dot2"></div>
+                    <div class="step-dot" id="dot3"></div>
+                </div>
+
+                <!-- 進度統計廣播 -->
+                <div class="stats-box" style="margin-bottom: 20px; text-align: left;">
+                    <p style="color: #555; font-size: 13px; margin-bottom: 8px;">已登记 <strong id="registeredCount">0</strong>/120 戶</p>
+                    <div class="progress-bar" style="width: 0%; height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden;">
+                        <div class="progress-fill" style="width: 0%; height: 100%; background: #16a34a; transition: width 0.3s;"></div>
+                    </div>
+                </div>
+
+                <!-- 即時流水日誌 -->
+                <div class="flow-log" style="position: fixed; bottom: 20px; right: 20px; width: 220px; max-height: 200px; overflow-y: auto; background: white; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); padding: 12px; font-size: 12px; color: #555; display: none; z-index: 100;">
+                    <div style="font-weight: 600; color: #1a1a2e; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0;">即時登記流水</div>
+                    <div id="flowMessages" style="height: 164px; overflow-y: auto;"></div>
+                </div>
+
+                <!-- 步驟 1：輸入驗證碼 -->
         <div class="step active" id="step1">
             <div class="alert" id="alert1"></div>
             <div class="info-box">
@@ -255,9 +269,14 @@ function bindPlate() {
         bound_at: new Date().toISOString()
     };
     saveStorage(storage);
-    
+
+    // 更新進度統計
+    updateRegistrationStats();
+
+    // 新增流水日誌
+    addFlowLog(currentUnit, formatted);
+
     showResult({unit_no: currentUnit, name: PARKING_DATA[currentUnit].name, plate: formatted, status: 'verified'});
-    
     btn.disabled = false; btn.textContent = '確認綁定';
 }
 
@@ -272,6 +291,52 @@ function showResult(data) {
     `;
     showStep(3);
 }
+
+// 更新進度統計
+function updateRegistrationStats() {
+    const storage = getStorage();
+    const total = Object.keys(PARKING_DATA).length;
+    const registered = Object.values(storage).filter(s => s && s.plate).length;
+    const registeredCountEl = document.getElementById('registeredCount');
+    const progressFill = document.querySelector('.progress-fill');
+    
+    if (registeredCountEl) registeredCountEl.textContent = registered;
+    if (progressFill) {
+        const percent = Math.round((registered / total) * 100);
+        progressFill.style.width = `${percent}%`;
+    }
+    
+    // 顯示統計區域（如果之前被隱藏）
+    const statsBox = document.querySelector('.stats-box');
+    const flowLog = document.querySelector('.flow-log');
+    if (statsBox) statsBox.style.display = 'block';
+    if (flowLog) flowLog.style.display = 'block';
+}
+
+// 新增流水日誌
+function addFlowLog(unitNo, plate) {
+    const now = new Date();
+    const hours = String(now.getHours()).padStart(2, '0');
+    const minutes = String(now.getMinutes()).padStart(2, '0');
+    const timestamp = `[${hours}:${minutes}]`;
+    const message = `${timestamp} ${unitNo} 已完成登記`;
+    
+    const flowMessages = document.getElementById('flowMessages');
+    if (!flowMessages) return;
+    
+    const div = document.createElement('div');
+    div.textContent = message;
+    div.style.cssText = 'margin-bottom: 4px; padding: 2px 4px; border-radius: 4px; background: #f0fdf4; color: #16a34a;';
+    
+    flowMessages.insertBefore(div, flowMessages.firstChild);
+    
+    // 保持最新 20 條記錄
+    while (flowMessages.children.length > 20) {
+        flowMessages.removeChild(flowMessages.lastChild);
+    }
+}
+
+// 顯示結果
 
 function goBack() { showStep(1); hideAlert('alert2'); }
 
