@@ -68,6 +68,15 @@
         .stats-box p { color: #555; font-size: 13px; }
         .footer { text-align: center; margin-top: 30px; font-size: 12px; color: #999; }
         .footer a { color: #2563eb; text-decoration: none; }
+        /* 手機窄幅自適應：防字截 */
+        .alert { word-break: break-all; }
+        .result-item { flex-wrap: wrap; gap: 2px 12px; }
+        .flow-log { width: min(220px, calc(100vw - 40px)); }
+        @media (max-width: 400px) {
+            .container { padding: 24px 18px; }
+            .logo h1 { font-size: 20px; }
+            .stats-box p { font-size: 12px; }
+        }
     </style>
 </head>
 <body>
@@ -85,7 +94,7 @@
 
                 <!-- 進度統計廣播 -->
                 <div class="stats-box" style="margin-bottom: 20px; text-align: left;">
-                    <p style="color: #555; font-size: 13px; margin-bottom: 8px;">已登记 <strong id="registeredCount">0</strong>/120 戶</p>
+                    <p style="color: #555; font-size: 13px; margin-bottom: 8px;">已登記 <strong id="registeredCount">0</strong>/<span id="totalCount">—</span> 戶</p>
                     <div class="progress-bar" style="width: 0%; height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden;">
                         <div class="progress-fill" style="width: 0%; height: 100%; background: #16a34a; transition: width 0.3s;"></div>
                     </div>
@@ -298,9 +307,11 @@ function updateRegistrationStats() {
     const total = Object.keys(PARKING_DATA).length;
     const registered = Object.values(storage).filter(s => s && s.plate).length;
     const registeredCountEl = document.getElementById('registeredCount');
+    const totalCountEl = document.getElementById('totalCount');
     const progressFill = document.querySelector('.progress-fill');
     
     if (registeredCountEl) registeredCountEl.textContent = registered;
+    if (totalCountEl) totalCountEl.textContent = total;
     if (progressFill) {
         const percent = Math.round((registered / total) * 100);
         progressFill.style.width = `${percent}%`;
