@@ -371,7 +371,7 @@ window.addEventListener('DOMContentLoaded', () => {
 // ==================== 資料插入 ====================
 document.querySelector('.logo').insertAdjacentHTML('afterbegin', `
     <div class="stats-box">
-        <p>📊 總住戶數: <strong>612</strong> 
+        <p>📊 總住戶數: <strong>${Object.keys(PARKING_DATA).length}</strong> 
            | ✅ 已驗證: <strong>${Object.keys(getStorage()).filter(k => getStorage()[k].plate).length}</strong></p>
     </div>
 `);
