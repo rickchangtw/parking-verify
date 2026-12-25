@@ -118,9 +118,9 @@ test.describe('機車位驗證系統 E2E 測試', () => {
     // 這裡先測試流程可跑通，具體碼值需從實際 CSV 取得
   })
 
-  test('630 戶資料完整載入（2F 全棟不列入；B6/B7 僅 9 層；C棟 3F 公設）', async ({ page }) => {
+  test('598 戶資料完整載入（2F 全棟不列入；B6/B7 僅 9 層；B棟 26F 以上限縮；C棟 3F 公設）', async ({ page }) => {
     await expect(page.locator('text=總住戶數')).toBeVisible()
-    await expect(page.locator('text=630')).toBeVisible()
+    await expect(page.locator('text=598')).toBeVisible()
   })
 
   test('響應式設計：手機版面正常', async ({ page }) => {
