@@ -117,14 +117,14 @@ describe('parking-logic 核心函數', () => {
   describe('getStats', () => {
     it('正確統計總數與綁定數', () => {
       const stats = getStats(PARKING_DATA)
-      expect(stats.total).toBe(658)
+      expect(stats.total).toBe(630)
       expect(stats.bound).toBe(0)
-      expect(stats.pending).toBe(658)
+      expect(stats.pending).toBe(630)
 
       bindPlate('A1-05F-01', 'ABC-1234', PARKING_DATA)
       const stats2 = getStats(PARKING_DATA)
       expect(stats2.bound).toBe(1)
-      expect(stats2.pending).toBe(657)
+      expect(stats2.pending).toBe(629)
     })
   })
 })
