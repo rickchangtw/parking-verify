@@ -9,6 +9,7 @@
 // ============================================================
 const STORAGE_KEY_BINDINGS = 'parking_bindings';
 const STORAGE_KEY_AUDIT = 'parking_audit_log';
+const STORAGE_KEY_CODE_OVERRIDES = 'parking_code_overrides';
 const SESSION_KEY_AUTH = 'admin_auth';
 const SESSION_KEY_LOGIN_TIME = 'admin_login_time';
 const SESSION_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24 小時
@@ -124,6 +125,25 @@ function getStorage() {
 
 function setStorage(data) {
   localStorage.setItem(STORAGE_KEY_BINDINGS, JSON.stringify(data));
+}
+
+// ============================================================
+// 驗證碼蓋寫層（整批重發）：overrides 存 localStorage，住戶端驗證同步讀取
+// ============================================================
+function getCodeOverrides() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY_CODE_OVERRIDES) || '{}'); }
+  catch { return {}; }
+}
+
+function setCodeOverrides(map) {
+  localStorage.setItem(STORAGE_KEY_CODE_OVERRIDES, JSON.stringify(map));
+  broadcastUpdate('codes');
+}
+
+// 生效碼 = 蓋寫層優先，回退 PARKING_DATA 原碼
+function getEffectiveCode(unit_no) {
+  const overrides = getCodeOverrides();
+  return overrides[unit_no] || (PARKING_DATA[unit_no] && PARKING_DATA[unit_no].code) || '';
 }
 
 function getAuditLog() {
@@ -359,7 +379,7 @@ function applyHouseholdFilters() {
       return {
         unit_no,
         name: data.name,
-        code: data.code,
+        code: getEffectiveCode(unit_no),
         plate: binding?.plate || '',
         status: rowStatus,
         verified_at: binding?.bound_at || '', // 實際上是綁定時間
@@ -627,7 +647,7 @@ function openCodeModal(unit_no) {
   $('#codeModalUnit').textContent = unit_no;
   $('#codeModalName').textContent = data.name;
   $('#codeModalValue').textContent = '******';
-  $('#codeModalValue').dataset.code = data.code;
+  $('#codeModalValue').dataset.code = getEffectiveCode(unit_no);
   $('#codeModalValue').dataset.masked = 'true';
   $('#toggleCodeBtn').textContent = '顯示';
   $('#toggleCodeBtn').onclick = () => toggleCodeModal();
@@ -1410,7 +1430,39 @@ function publishLotteryToDiscourse(results) {
 }
 
 // ============================================================
-// 初始化
+// 整批重發驗證碼：全庫重新生成 6 位碼（唯一、與舊碼不同），寫入蓋寫層
+// ============================================================
+function generateUniqueCode(usedSet) {
+  for (;;) {
+    const arr = new Uint32Array(6);
+    (self.crypto || window.crypto).getRandomValues(arr);
+    let code = '';
+    for (let i = 0; i < 6; i++) code += (arr[i] % 10).toString();
+    if (!usedSet.has(code)) { usedSet.add(code); return code; }
+  }
+}
+
+function regenerateAllCodes() {
+  if (!confirm('確定要整批重發全部驗證碼嗎？\n\n· 全部住戶的舊驗證碼立即失效\n· 紙本通知單（QR＋驗證碼）須全部重印重發\n· 此動作會記錄稽核日誌')) return;
+  
+  const overrides = getCodeOverrides();
+  const usedSet = new Set();
+  // 全庫現行生效碼一律列入已用集合，保證新碼全庫唯一且不與任何舊碼相同
+  for (const unit of Object.keys(PARKING_DATA)) usedSet.add(getEffectiveCode(unit));
+  
+  let count = 0;
+  for (const unit of Object.keys(PARKING_DATA)) {
+    overrides[unit] = generateUniqueCode(usedSet);
+    count++;
+  }
+  setCodeOverrides(overrides);
+  
+  addAuditEntry(AUDIT_TYPES.CODE_REGENERATED, 'ALL', 'admin', { batch: true, count });
+  loadHouseholds();
+  showToast(`已整批重發 ${count} 筆驗證碼，請重印通知單`, 'success');
+}
+
+// ============================================================ // 初始化
 // ============================================================
 function init() {
   // 檢查認證
@@ -1460,6 +1512,9 @@ function init() {
     }
   };
 
+  // 整批重發驗證碼
+  $('#regenCodesBtn').onclick = regenerateAllCodes;
+  
   // 匯出戶籍
   $('#exportHouseholdsBtn').onclick = exportHouseholdsCSV;
   
