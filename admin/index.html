@@ -221,9 +221,15 @@
     // 輸入時清除錯誤
     passwordInput.addEventListener('input', clearError);
 
-    // Enter 鍵送出
+    // Enter 鍵送出（preventDefault 阻止瀏覽器原生隱式提交，否則 submit handler
+    // 會被執行兩次：第一次「密碼錯誤」清空欄位後，第二次以空值覆蓋錯誤訊息）
     passwordInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') form.dispatchEvent(new Event('submit'));
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        // cancelable: true —— Firefox 對不可取消的合成 submit 事件會執行原生表單
+        // 提交（頁面重載）；handler 內的 e.preventDefault() 需要事件可取消才能擋下
+        form.dispatchEvent(new Event('submit', { cancelable: true }));
+      }
     });
 
     // 自動聚焦

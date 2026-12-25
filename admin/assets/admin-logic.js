@@ -24,6 +24,7 @@ const AUDIT_TYPES = {
   ADMIN_LOGIN: 'admin_login',
   EXPORT_DATA: 'export_data',
   LOTTERY_RUN: 'lottery_run',
+  LOTTERY_EXCLUDED: 'lottery_excluded',
 };
 
 const AUDIT_TYPE_LABELS = {
@@ -36,6 +37,7 @@ const AUDIT_TYPE_LABELS = {
   [AUDIT_TYPES.ADMIN_LOGIN]: '管理員登入',
   [AUDIT_TYPES.EXPORT_DATA]: '資料匯出',
   [AUDIT_TYPES.LOTTERY_RUN]: '抽籤執行',
+  [AUDIT_TYPES.LOTTERY_EXCLUDED]: '抽籤排除車位',
 };
 
 // PARKING_DATA 會從 index.html 注入，這裡定義介面
@@ -1080,6 +1082,31 @@ function setupSettings() {
   // Session 逾時開關預設開啟
   const timeoutEnabled = localStorage.getItem('session_timeout_enabled') !== 'false';
   $('#sessionTimeoutToggle').checked = timeoutEnabled;
+
+  // 排除車位管理：載入現值到 textarea + 儲存按鈕（僅存使用者額外排除，固定排除另行生效）
+  const excludedInput = $('#excludedSpotsInput');
+  const excludedBtn = $('#manageExcludedSpotsBtn');
+  if (excludedInput && excludedBtn) {
+    const currentExcluded = getExcludedSpotsFromStorage();
+    excludedInput.value = currentExcluded.join(', ');
+    excludedBtn.onclick = () => {
+      const raw = excludedInput.value.trim();
+      // 支援逗號、頓號、空白、換行分隔
+      const spots = raw ? raw.split(/[,、\s]+/).map(s => parseInt(s, 10)).filter(s => !isNaN(s)) : [];
+      const invalid = spots.filter(s => s < 1 || s > TOTAL_SPOTS);
+      if (invalid.length) {
+        showToast(`車位編號需在 1~${TOTAL_SPOTS} 範圍內（無效：${invalid.join(', ')}）`, 'error');
+        return;
+      }
+      const before = getExcludedSpotsFromStorage();
+      saveExcludedSpotsToStorage([...new Set(spots)]);
+      const after = getExcludedSpotsFromStorage();
+      const added = after.filter(s => !before.includes(s));
+      const removed = before.filter(s => !after.includes(s));
+      addAuditEntry(AUDIT_TYPES.LOTTERY_EXCLUDED, 'ALL', 'admin', { added, removed, total: after.length });
+      showToast(after.length ? `已儲存排除清單（共 ${after.length} 筆，固定排除另行生效）` : '已清空額外排除清單', 'success');
+    };
+  }
 
   // 抽籤診斷模擬：執行模擬抽籤
   $('#runTestLotteryBtn').onclick = () => {
