@@ -1245,11 +1245,19 @@ function runLottery() {
   const userExcluded = getExcludedSpotsFromStorage();
   const allExcluded = [...new Set([...fixedExcluded, ...userExcluded])].sort((a, b) => a - b);
   
-  // 過濾掉排除的車位
-  const availableSpots = allSpots.filter(s => !allExcluded.includes(s));
+  // 多回合抽籤：蒐集歷回合已分配的車位（跨戶唯一，同一車位不重複發放）
+  const assignedSpotSet = new Set();
+  for (const u of Object.keys(storage)) {
+    for (const a of (storage[u].assigned_spots || [])) assignedSpotSet.add(parseInt(a.spot, 10));
+    if (storage[u].assigned_spot) assignedSpotSet.add(parseInt(storage[u].assigned_spot, 10));
+  }
+  const previouslyAssignedCount = [...assignedSpotSet].filter(s => !allExcluded.includes(s)).length;
+  
+  // 過濾掉排除的車位 + 歷回合已分配的車位
+  const availableSpots = allSpots.filter(s => !allExcluded.includes(s) && !assignedSpotSet.has(s));
   
   if (availableSpots.length === 0) {
-    showToast('所有車位都已被排除，無法抽籤', 'error');
+    showToast('所有車位都已被排除或已分配，無法抽籤', 'error');
     return;
   }
   
@@ -1298,7 +1306,9 @@ function runLottery() {
     count: results.length, 
     method: 'random_assignment',
     excluded_count: allExcluded.length,
-    excluded_list: allExcluded.slice(0, 20).concat(allExcluded.length > 20 ? [`... 共 ${allExcluded.length} 個`] : [])
+    excluded_list: allExcluded.slice(0, 20).concat(allExcluded.length > 20 ? [`... 共 ${allExcluded.length} 個`] : []),
+    previously_assigned_count: previouslyAssignedCount,
+    available_after_exclusion: availableSpots.length
   });
   
   // 顯示結果 Modal
