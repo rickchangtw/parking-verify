@@ -134,7 +134,9 @@ export function verifyCode(unit_no: string, code: string, data: ParkingData): {o
   if (!entry) {
     return {ok: false, error: '查無此戶號'};
   }
-  if (entry.code !== code) {
+  // 前導 0 寬容（2026-12-26 核決）：5 位輸入補前導 0 再比一次
+  // （全庫碼皆 6 位，5 位輸入只可能唯一對應一戶，無誤配風險）
+  if (entry.code !== code && !(code.length === 5 && '0' + code === entry.code)) {
     return {ok: false, error: '驗證碼錯誤'};
   }
   return {ok: true};

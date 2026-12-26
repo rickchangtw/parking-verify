@@ -74,6 +74,21 @@ describe('parking-logic 核心函數', () => {
       expect(result.ok).toBe(false)
       expect(result.error).toBe('查無此戶號')
     })
+
+    it('前導 0 寬容：5 位輸入補前導 0 通過（2026-12-26 核決）', () => {
+      const result = verifyCode('A7-03F-01', '66613', PARKING_DATA) // 正碼 066613
+      expect(result.ok).toBe(true)
+    })
+
+    it('前導 0 寬容不誤放：補 0 仍不符擋下、6 位錯碼照擋', () => {
+      const r1 = verifyCode('A7-03F-01', '66614', PARKING_DATA) // 補 0 = 066614 ≠ 正碼
+      expect(r1.ok).toBe(false)
+      expect(r1.error).toBe('驗證碼錯誤')
+      const r2 = verifyCode('A1-05F-01', '88389', PARKING_DATA) // 補 0 = 088389 ≠ 288389
+      expect(r2.ok).toBe(false)
+      const r3 = verifyCode('A1-05F-01', '000001', PARKING_DATA)
+      expect(r3.ok).toBe(false)
+    })
   })
 
   describe('bindPlate', () => {

@@ -98,4 +98,32 @@ test.describe('P3 API 切換層：離線降級與命中行為', () => {
     await page.click('#step1 .btn-primary')
     await expect(page.locator('#alert1')).toContainText('驗證碼錯誤')
   })
+
+  test('E. 前導 0 寬容（2026-12-26 核決）：5 位輸入補前導 0 通過、補 0 仍不符擋下', async ({ page }) => {
+    // A7-03F-01 正碼 066613——實務案例：住戶漏首碼 0 輸入 66613
+    await page.route(API_RE, (route) => route.abort()) // 離線，走本機核心
+    await page.goto(USER_PAGE)
+    await page.evaluate(() => localStorage.clear())
+    await page.reload()
+    await page.evaluate(() => { (window as unknown as { USE_API: boolean }).USE_API = false })
+
+    await page.fill('#unit_no', 'A7-03F-01')
+    await page.fill('#code', '66613') // 5 位，補 0 = 066613 = 正碼
+    await page.click('#step1 .btn-primary')
+    await expect(page.locator('#step3')).toBeVisible()
+    await expect(page.locator('#resultCard')).toContainText('登記完成')
+
+    // 另一 context：補 0 仍不符必須擋下
+    const page2 = await page.context().newPage()
+    await page2.route(API_RE, (route) => route.abort())
+    await page2.goto(USER_PAGE)
+    await page2.evaluate(() => localStorage.clear())
+    await page2.reload()
+    await page2.evaluate(() => { (window as unknown as { USE_API: boolean }).USE_API = false })
+    await page2.fill('#unit_no', 'A7-03F-01')
+    await page2.fill('#code', '66614') // 補 0 = 066614 ≠ 正碼
+    await page2.click('#step1 .btn-primary')
+    await expect(page2.locator('#alert1')).toContainText('驗證碼錯誤')
+    await page2.close()
+  })
 })

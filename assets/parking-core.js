@@ -44,6 +44,7 @@ function coreVerifyCode(unit_no, code, data) {
   const entry = data[unit_no];
   if (!entry) return { ok: false, error: '查無此戶號' };
   const effective = getEffectiveCode(unit_no, data);
+  if (effective !== null && code.length === 5 && '0' + code === effective) return { ok: true }; // 前導 0 寬容（2026-12-26 核決）：5 位輸入補前導 0 再比一次（全庫碼皆 6 位，唯一對應）
   if (effective === null || effective !== code) return { ok: false, error: '驗證碼錯誤' };
   return { ok: true };
 }
