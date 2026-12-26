@@ -36,7 +36,8 @@ async function gotoAdminAsAuthed(page: Page): Promise<void> {
   await page.goto(ADMIN_PAGE)
 }
 
-// seed 綁定資料：admin-logic.js 的 runLottery 條件為 plate && bound_at
+// seed 綁定資料：admin-logic.js 的 runLottery 資格為 bound_at（新流程：驗證登記即可抽籤；
+// 車牌待中籤後由住戶端綁定介面另行綁定；舊版已綁定資料相容）
 async function seedBindings(page: Page, bindings: Record<string, Record<string, unknown>>): Promise<void> {
   await page.addInitScript((data) => {
     localStorage.setItem('parking_bindings', JSON.stringify(data))
@@ -179,6 +180,37 @@ test.describe('admin 抽籤（含多回合排除）', () => {
     await page.click('#lotteryModalClose')
   })
 
+  test('新流程抽籤資格：已驗證登記（未綁車牌）即可抽籤，車牌欄顯示尚未綁定', async ({ page }) => {
+    const now = new Date().toISOString()
+    // seed：兩戶僅完成驗證登記（bound_at；plate 留 null）——新流程中籤前車牌尚未綁定
+    await seedBindings(page, {
+      [SAMPLE_UNIT]: { code: '111111', verified_at: now, plate: null, bound_at: now },
+      'A2-01F-01': { code: '222222', verified_at: now, plate: null, bound_at: now },
+    })
+    await gotoAdminAsAuthed(page)
+    page.on('dialog', d => d.accept())
+    await page.click('#startLotteryBtn')
+
+    // 結果 modal：2 戶分配；車牌欄顯示「尚未綁定」
+    await expect(page.locator('#lotteryModal')).toBeVisible()
+    await expect(page.locator('#lotteryResultsBody tr')).toHaveCount(2)
+    await expect(page.locator('#lotteryResultsBody')).toContainText('尚未綁定')
+
+    // modal 免責聲明（單一共用常數）可見
+    await expect(page.locator('#lotteryModal .lottery-disclaimer')).toContainText('管理委員會正式公告為準')
+
+    // 抽籤資格審計：count=2（登記即抽籤資格）
+    const auditMeta = await page.evaluate(() => {
+      const log = JSON.parse(localStorage.getItem('parking_audit_log') as string)
+      return log.find(e => e.type === 'lottery_run' && e.operator === 'admin').metadata
+    })
+    expect(auditMeta.count).toBe(2)
+
+    // MD 預覽含免責聲明（publishLotteryToDiscourse 與 modal 同一常數）
+    // （MD 產出函式已在彩排規格驗證；此處驗證 modal 內嵌聲明即可）
+    await page.click('#lotteryModalClose')
+  })
+
   test('多回合排除：歷回合已分配車位不再被分配', async ({ page }) => {
     const now = new Date().toISOString()
     const HISTORY = [50, 51, 52]
@@ -268,10 +300,10 @@ test.describe('整批重發 → 蓋寫層 → 跨頁住戶端（同一 context �
     const failMsg = await tryVerifyOnUserPage(userPage, SAMPLE_UNIT, originalCode)
     expect(failMsg).toContain('錯誤')
 
-    // 新碼（蓋寫層）生效 → 進入 step2 輸入車牌
+    // 新碼（蓋寫層）生效 → 新流程：驗證即登記完成（step3 結果卡；車牌留待中籤後另介面綁定）
     const okMsg = await tryVerifyOnUserPage(userPage, SAMPLE_UNIT, overrides[SAMPLE_UNIT])
     expect(okMsg).not.toContain('錯誤')
-    await expect(userPage.locator('#step2')).toHaveClass(/active/)
+    await expect(userPage.locator('#step3')).toHaveClass(/active/)
     await userPage.close()
   })
 })

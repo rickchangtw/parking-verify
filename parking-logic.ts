@@ -18,8 +18,12 @@ export const PARKING_DATA: ParkingData = {"A1-01F-01":{"name":"王彥廷小姐",
 export interface StorageEntry {
   name: string;
   code: string;
-  plate: string;
+  plate: string | null;
   bound_at: string;
+  status?: string;
+  assigned_spots?: Array<{spot: number; lottery_time: string; mode: string}>;
+  assigned_spot?: string;
+  test_mode?: boolean;
 }
 
 export interface Storage {
@@ -41,6 +45,17 @@ export function setStorage(storage: Storage): void {
   localStorage.setItem('parking_bindings', JSON.stringify(storage));
 }
 
+// 生效碼 = 管理員蓋寫層（整批重發）優先，回退資料原碼（與 parking-core.js 同款）
+export function getEffectiveCode(unit_no: string, data: ParkingData): string | null {
+  let overrides: Record<string, string> = {};
+  try {
+    overrides = JSON.parse(localStorage.getItem('parking_code_overrides') || '{}');
+  } catch {
+    overrides = {};
+  }
+  return overrides[unit_no] || (data[unit_no] && data[unit_no].code) || null;
+}
+
 // 驗證戶號格式並回傳標準化戶號
 export function normalizeUnitNo(input: string): string {
   return input.trim().toUpperCase();
@@ -52,7 +67,65 @@ export function findMatchingUnit(input: string, data: ParkingData): string[] {
   if (data[normalized]) {
     return [normalized];
   }
-  return Object.keys(data).filter(k => k.startsWith(normalized + '-'));
+  let matches = Object.keys(data).filter(k => k.startsWith(normalized + '-'));
+  if (matches.length > 0) {
+    return matches;
+  }
+  // 自動補 F：輸入形如「棟-樓層數字」（如 A5-03）且無匹配時，以前綴 A5-03F- 重試
+  if (/^[A-Z]\d-\d{2}$/.test(normalized)) {
+    matches = Object.keys(data).filter(k => k.startsWith(normalized + 'F-'));
+  }
+  return matches;
+}
+
+// ============================================================
+// 免責聲明：單一共用常數（parking-core.js 為瀏覽器端單一來源，
+// 此處鏡像供 vitest 驗證；契約測試鎖定兩者文字逐字一致）
+// 四要點不得減損：用途限定／不對外提供／去識別化顯示／以管委會正式公告為準
+// ============================================================
+export const DISCLAIMERS = {
+  footer: '本系統蒐集之戶號、姓名與車牌資料，僅供太陽帝國社區機車位登記與抽籤作業使用，不對外提供；公開頁面之姓名均以去識別化方式顯示。',
+  lottery: '本抽籤結果由系統隨機排序產生，僅供作業參考，最終以社區管理委員會正式公告為準，如有疑義由管委會解釋。',
+  bind: '車牌資料僅供本社區停車管理使用，綁定後如需變更請洽管理室。'
+};
+
+// ============================================================
+// 姓名去識別化：首字保留、其餘以「○」遮蔽；尾端稱謂（先生／小姐）不遮蔽。
+// 例：王彥廷小姐 → 王○○小姐；邱依婷 → 邱○○
+// ============================================================
+export function maskName(name: string): string {
+  if (!name) return name;
+  const m = String(name).match(/^(.*?)(先生|小姐)$/);
+  const core = m ? m[1] : String(name);
+  const suffix = m ? m[2] : '';
+  if (core.length === 0) return String(name);
+  return core[0] + '○'.repeat(core.length - 1) + suffix;
+}
+
+// ============================================================
+// 驗證登記（新流程：完成驗證即登記完成，車牌留空，中籤後另行綁定）
+//   - 首次登記：寫入 { plate: null, name, code, bound_at, status: 'verified' }
+//   - 既有登記（含舊版已綁定資料）：完全保留原紀錄（冪等，不覆寫 bound_at／plate）
+// ============================================================
+export function registerVerified(unit_no: string, data: ParkingData): {ok: boolean; error?: string; entry?: StorageEntry} {
+  const entry = data[unit_no];
+  if (!entry) {
+    return {ok: false, error: '查無此戶號'};
+  }
+  const storage = getStorage();
+  if (storage[unit_no]) {
+    return {ok: true, entry: storage[unit_no]}; // 冪等：保留既有（含舊版已綁定資料）
+  }
+  const binding: StorageEntry = {
+    plate: null,
+    name: entry.name,
+    code: getEffectiveCode(unit_no, data) as string,
+    bound_at: new Date().toISOString(),
+    status: 'verified'
+  };
+  storage[unit_no] = binding;
+  setStorage(storage);
+  return {ok: true, entry: binding};
 }
 
 // 驗證碼檢查
@@ -67,7 +140,8 @@ export function verifyCode(unit_no: string, code: string, data: ParkingData): {o
   return {ok: true};
 }
 
-// 綁定車牌
+// 綁定車牌（合併語意：既有登記的 assigned_spots／status／test_mode 保留，
+// 與 parking-core.js bindPlate 同款——中籤戶另介面綁車牌不得清掉抽籤分配紀錄）
 export function bindPlate(unit_no: string, plate: string, data: ParkingData): {ok: boolean; error?: string; entry?: StorageEntry} {
   const entry = data[unit_no];
   if (!entry) {
@@ -76,12 +150,12 @@ export function bindPlate(unit_no: string, plate: string, data: ParkingData): {o
   
   const storage = getStorage();
   const now = new Date().toISOString();
-  const binding: StorageEntry = {
+  const binding: StorageEntry = Object.assign({}, storage[unit_no] || {}, {
     name: entry.name,
-    code: entry.code,
+    code: getEffectiveCode(unit_no, data) as string,
     plate: plate.trim().toUpperCase(),
     bound_at: now
-  };
+  });
   
   storage[unit_no] = binding;
   setStorage(storage);
@@ -103,23 +177,28 @@ export function getBindingStatus(unit_no: string): StorageEntry | null {
   return storage[unit_no] || null;
 }
 
-// 匯出所有綁定為 CSV
+// 匯出所有登記／綁定為 CSV（status 欄：verified=已登記未綁車牌、bound=已綁車牌）
 export function exportBindingsCSV(): string {
   const storage = getStorage();
-  const rows = [['unit_no', 'name', 'code', 'plate', 'bound_at']];
+  const rows = [['unit_no', 'name', 'code', 'plate', 'status', 'bound_at']];
   for (const [unit_no, entry] of Object.entries(storage)) {
-    rows.push([unit_no, entry.name, entry.code, entry.plate, entry.bound_at]);
+    const status = entry.plate ? 'bound' : (entry.bound_at ? 'verified' : 'pending');
+    rows.push([unit_no, entry.name, entry.code, entry.plate || '', status, entry.bound_at]);
   }
   return rows.map(r => r.join(',')).join('\n');
 }
 
-// 統計資訊
-export function getStats(data: ParkingData): {total: number; bound: number; pending: number} {
+// 統計資訊（新流程語意：registered=已完成驗證登記（bound_at 存在）、
+// bound=其中已綁車牌、pending=尚未登記）
+export function getStats(data: ParkingData): {total: number; registered: number; bound: number; pending: number} {
   const storage = getStorage();
-  const bound = Object.keys(storage).length;
+  const entries = Object.values(storage);
+  const registered = entries.filter(e => e.bound_at).length;
+  const bound = entries.filter(e => e.plate).length;
   return {
     total: Object.keys(data).length,
+    registered,
     bound,
-    pending: Object.keys(data).length - bound
+    pending: Object.keys(data).length - registered
   };
 }

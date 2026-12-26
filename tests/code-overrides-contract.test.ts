@@ -157,3 +157,100 @@ describe('靜態鍵名鎖：共用核心 ParkingCore 持有驗證邏輯', () => 
     expect(adminLogic).toContain("runLottery({ mode: 'test' })")
   })
 })
+
+// ── 免責聲明：單一共用常數契約（parking-core.js 為單一事實來源） ──
+describe('免責聲明契約：DISCLAIMERS 單一事實來源與三處引用', () => {
+  const repoRoot = resolve(__dirname, '..')
+  const indexHtml = readFileSync(resolve(repoRoot, 'index.html'), 'utf-8')
+  const adminLogic = readFileSync(resolve(repoRoot, 'admin/assets/admin-logic.js'), 'utf-8')
+  const parkingCore = readFileSync(resolve(repoRoot, 'assets/parking-core.js'), 'utf-8')
+  const parkingLogicTs = readFileSync(resolve(repoRoot, 'parking-logic.ts'), 'utf-8')
+
+  function extractCoreString(name: string): string {
+    // 從 parking-core.js 抽出 PARKING_CORE_DISCLAIMERS.<name> 的字串原文（單引號或反引號）
+    const m = parkingCore.match(new RegExp(name + ':\\s*([\'"`])([\\s\\S]*?)\\1'))
+    expect(m, `parking-core.js 應含 PARKING_CORE_DISCLAIMERS.${name}`).toBeTruthy()
+    return m![2].trim()
+  }
+
+  it('核心常數含三則聲明（footer/lottery/bind）', () => {
+    for (const name of ['footer', 'lottery', 'bind']) {
+      expect(parkingCore).toContain(`PARKING_CORE_DISCLAIMERS`)
+      expect(extractCoreString(name).length).toBeGreaterThan(10)
+    }
+  })
+
+  it('parking-logic.ts 鏡像與核心逐字一致（契約：不得各自漂移）', () => {
+    for (const name of ['footer', 'lottery', 'bind']) {
+      const coreText = extractCoreString(name)
+      expect(parkingLogicTs).toContain(coreText)
+    }
+  })
+
+  it('四要點齊備：用途限定／不對外／去識別化／以管委會公告為準', () => {
+    const footer = extractCoreString('footer')
+    expect(footer).toContain('僅供太陽帝國社區機車位登記與抽籤作業使用')
+    expect(footer).toContain('不對外提供')
+    expect(footer).toContain('去識別化方式顯示')
+
+    const lottery = extractCoreString('lottery')
+    expect(lottery).toContain('隨機排序')
+    expect(lottery).toContain('最終以社區管理委員會正式公告為準')
+
+    const bind = extractCoreString('bind')
+    expect(bind).toContain('僅供本社區停車管理使用')
+    expect(bind).toContain('洽管理室')
+  })
+
+  it('三處引用接線：住戶端頁尾／抽籤結果（modal＋MD 匯出）／車牌綁定介面', () => {
+    // a) 住戶端頁尾：index.html 從核心常數渲染 footerDisclaimer
+    expect(indexHtml).toContain('DISCLAIMERS.footer')
+    expect(indexHtml).toContain('footerDisclaimer')
+    // b) 抽籤結果公布區與 MD 匯出：admin-logic.js 引用 DISCLAIMERS.lottery
+    expect(adminLogic).toContain('DISCLAIMERS.lottery')
+    // c) 車牌綁定介面：index.html 綁定畫面引用 DISCLAIMERS.bind
+    expect(indexHtml).toContain('DISCLAIMERS.bind')
+  })
+})
+
+// ── 新流程契約：登記與綁定分離（委派與畫面接線鎖定） ──
+describe('新流程契約：驗證登記（不綁車牌）→ 另介面綁車牌', () => {
+  const repoRoot = resolve(__dirname, '..')
+  const indexHtml = readFileSync(resolve(repoRoot, 'index.html'), 'utf-8')
+  const adminLogic = readFileSync(resolve(repoRoot, 'admin/assets/admin-logic.js'), 'utf-8')
+  const parkingCore = readFileSync(resolve(repoRoot, 'assets/parking-core.js'), 'utf-8')
+
+  it('核心提供 registerVerified／maskName／findMatchingUnit（登記、遮蔽、補F 共用）', () => {
+    for (const fn of ['registerVerified', 'maskName', 'findMatchingUnit', 'getEffectiveCode', 'verifyCode', 'bindPlate']) {
+      expect(parkingCore).toContain(fn)
+    }
+  })
+
+  it('住戶端：登記走 registerVerified（車牌留 null）；主流程無 step2 車牌輸入', () => {
+    expect(indexHtml).toContain('window.ParkingCore.registerVerified(')
+    expect(indexHtml).toContain('CORE.maskName(')
+    expect(indexHtml).toContain('CORE.findMatchingUnit(')
+    expect(indexHtml).not.toContain('id="step2"')
+  })
+
+  it('住戶端綁定介面：重新驗身＋未中籤文案＋assigned_spots 判定', () => {
+    expect(indexHtml).toContain('bindAuthVerify')
+    expect(indexHtml).toContain('您未中籤本回合')
+    expect(indexHtml).toContain('assigned_spots')
+  })
+
+  it('admin runLottery 資格：以 bound_at 判定（登記即可抽籤，車牌待綁）', () => {
+    expect(adminLogic).toContain('storage[u].bound_at')
+    expect(adminLogic).not.toContain('storage[u].plate && storage[u].bound_at')
+  })
+
+  it('admin 車牌欄：中籤尚未綁定顯示「尚未綁定」（modal 與 MD 匯出同）', () => {
+    expect(adminLogic).toContain("r.plate || '尚未綁定'")
+  })
+
+  it('runTestLottery 防護：正式登記（含未綁車牌）存在即拒絕彩排', () => {
+    // 新流程：bound_at 即正式資料（plate 可能為 null），防護必須涵蓋
+    expect(adminLogic).toMatch(/realBindings[\s\S]*?bound_at/)
+    expect(adminLogic).not.toContain('existing[u].plate && existing[u].bound_at && !existing[u].test_mode')
+  })
+})

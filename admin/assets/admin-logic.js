@@ -1276,10 +1276,12 @@ function runLottery(options = {}) {
   const operator = isTest ? 'admin_test' : 'admin';
 
   const storage = getStorage();
-  const verifiedUnits = Object.keys(storage).filter(u => storage[u].plate && storage[u].bound_at);
+  // 新流程：抽籤資格＝已完成驗證登記（bound_at；車牌留待中籤後另行綁定）。
+  // 舊資料相容：既有已綁定（plate+bound_at）紀錄必有 bound_at，天然符合。
+  const verifiedUnits = Object.keys(storage).filter(u => storage[u].bound_at);
   
   if (verifiedUnits.length === 0) {
-    showToast('沒有已綁車牌的住戶，無法抽籤', 'warning');
+    showToast('沒有已驗證登記的住戶，無法抽籤', 'warning');
     return;
   }
   
@@ -1314,7 +1316,7 @@ function runLottery(options = {}) {
   // 檢查已綁車輛戶數是否超過可用車位
   const availableCount = verifiedUnits.length;
   if (availableCount > availableSpots.length) {
-    showToast(`已綁車牌住戶數 (${availableCount}) 超過可用車位數 (${availableSpots.length})，請先解除部分綁定或調整排除設定`, 'error');
+    showToast(`已驗證登記住戶數 (${availableCount}) 超過可用車位數 (${availableSpots.length})，請先調整排除設定`, 'error');
     return;
   }
   
@@ -1330,7 +1332,7 @@ function runLottery(options = {}) {
     results.push({
       unit_no: unit,
       name: PARKING_DATA[unit]?.name || '未知',
-      plate: storage[unit].plate,
+      plate: storage[unit].plate || '',  // 新流程：中籤時車牌多半尚未綁定（留空，公布後另介面綁定）
       assigned_spot: spot.toString().padStart(3, '0'),  // 格式化為 001, 002, etc.
       timestamp: new Date().toISOString()
     });
@@ -1398,6 +1400,7 @@ function showLotteryResults(results) {
               </thead>
               <tbody id="lotteryResultsBody"></tbody>
             </table>
+            <p class="lottery-disclaimer" style="margin-top: 12px; font-size: 12px; color: #64748b;"></p>
             <div class="modal-actions" style="margin-top: 1rem;">
               <button class="btn btn-secondary" id="copyResultsBtn">複製結果</button>
               <button class="btn btn-primary" id="closeLotteryModal">關閉</button>
@@ -1410,17 +1413,22 @@ function showLotteryResults(results) {
     modal = document.getElementById('lotteryModal');
   }
   
-  // Fill results
+  // Fill results（車牌欄：新流程中籤時尚未綁定，顯示「尚未綁定」）
   const tbody = document.getElementById('lotteryResultsBody');
   tbody.innerHTML = results.map(r => `
     <tr>
       <td><code>${r.unit_no}</code></td>
       <td>${r.name}</td>
-      <td>${r.plate}</td>
+      <td>${r.plate || '尚未綁定'}</td>
       <td><code>${r.assigned_spot}</code></td>
       <td>${formatDateTime(r.timestamp)}</td>
     </tr>
   `).join('');
+  
+  // 免責聲明（單一共用常數：parking-core.js DISCLAIMERS.lottery）
+  const lotteryDisclaimer = (window.ParkingCore && window.ParkingCore.DISCLAIMERS.lottery) || '';
+  const disclaimerEl = modal.querySelector('.lottery-disclaimer');
+  if (disclaimerEl) disclaimerEl.textContent = lotteryDisclaimer;
   
   // Setup event handlers
   document.getElementById('lotteryModalClose').onclick = () => modal.close();
@@ -1428,7 +1436,7 @@ function showLotteryResults(results) {
   
   document.getElementById('copyResultsBtn').onclick = () => {
     const text = results.map(r => 
-      `${r.unit_no}\t${r.name}\t${r.plate}\t${r.assigned_spot}`
+      `${r.unit_no}\t${r.name}\t${r.plate || '尚未綁定'}\t${r.assigned_spot}`
     ).join('\n');
     navigator.clipboard.writeText(text).then(() => {
       showToast('結果已複製到剪貼簿', 'success');
@@ -1454,10 +1462,11 @@ function publishLotteryToDiscourse(results, options = {}) {
   md += '|------|------|------|----------|\n';
   
   for (const r of results) {
-    md += `| ${r.unit_no} | ${r.name} | ${r.plate} | ${r.assigned_spot} |\n`;
+    md += `| ${r.unit_no} | ${r.name} | ${r.plate || '尚未綁定'} | ${r.assigned_spot} |\n`;
   }
   
-  md += `\n---\n此結果由系統自動生成，供社區內部參考。\n`;
+  md += `\n---\n${(window.ParkingCore && window.ParkingCore.DISCLAIMERS.lottery) || ''}\n`;
+  md += `\n此結果由系統自動生成，供社區內部參考。\n`;
   
   return md;
 }
@@ -1702,16 +1711,18 @@ function renderTestReport(verifiedCount, failedList, results, errorMsg, markdown
 //   3) 以 publishLotteryToDiscourse 產出 Markdown 預覽（不發佈至真實 Discourse）
 //   4) 全流程寫審計（標記 test）
 function runTestLottery(count) {
-  // ── 0. 防護：確認沒有非測試的正式綁定資料，避免彩排污染正式資料 ──
+  // ── 0. 防護：確認沒有非測試的正式登記／綁定資料，避免彩排污染正式資料 ──
+  //    （新流程：驗證登記即為正式資料，即使車牌尚未綁定也算）
   const existing = getStorage();
-  const realBindings = Object.keys(existing).filter(u => existing[u].plate && existing[u].bound_at && !existing[u].test_mode);
+  const realBindings = Object.keys(existing).filter(u => existing[u].bound_at && !existing[u].test_mode);
   if (realBindings.length > 0) {
     showToast(`偵測到 ${realBindings.length} 筆正式綁定資料，抽籤彩排需要乾淨環境。請先重置為正式環境或清除測試資料。`, 'error');
     return;
   }
 
   // ── 1. 驗證 + 綁定階段（正式 verifyCode → bindPlate，與住戶端同款邏輯）──
-  const allUnits = Object.keys(PARKING_DATA);
+  //    僅挑選尚未登記的住戶（已在 storage 者為種子／正式資料，不得重綁覆寫）
+  const allUnits = Object.keys(PARKING_DATA).filter(u => !existing[u]);
   for (let i = allUnits.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [allUnits[i], allUnits[j]] = [allUnits[j], allUnits[i]];
