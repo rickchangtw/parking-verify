@@ -5,6 +5,11 @@
  */
 
 // ============================================================
+// Supabase 雲端同步（強制雲端模式：雲端為唯一真相，localStorage 僅為顯示快取）
+// ============================================================
+import { syncSupabaseToLocalStorage, isSupabaseConfigured } from '../../assets/supabase-sync.js';
+
+// ============================================================
 // 常數與型別定義
 // ============================================================
 const STORAGE_KEY_BINDINGS = 'parking_bindings';
@@ -246,7 +251,26 @@ function logout() {
 // ============================================================
 // 儀表板
 // ============================================================
-function loadDashboard() {
+async function loadDashboard() {
+  // 強制雲端模式：每次儀表板載入/重新整理，先從 Supabase 拉最新資料合併進本機快取再渲染
+  if (isSupabaseConfigured()) {
+    try {
+      await syncSupabaseToLocalStorage();
+    } catch (e) {
+      console.error('雲端同步失敗（顯示本機快取）', e);
+      const banner = document.createElement('div');
+      banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#dc2626;color:#fff;padding:10px 16px;text-align:center;font-weight:600;font-size:13px;';
+      banner.textContent = '⚠️ 雲端同步失敗，以下數字為本機快取（可能不是最新）。請重新整理。';
+      document.body.appendChild(banner);
+    }
+  } else {
+    // 未設定金鑰：強制雲端模式下視為系統設定不完整，明確警告（不假裝 0 是真的）
+    const banner = document.createElement('div');
+    banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#dc2626;color:#fff;padding:10px 16px;text-align:center;font-weight:600;font-size:13px;';
+    banner.textContent = '⚠️ 系統設定不完整（Supabase 未配置）— 後台看不到住戶雲端登記，請聯絡系統管理員。';
+    document.body.appendChild(banner);
+  }
+
   const storage = getStorage();
   const auditLog = getAuditLog();
   const total = Object.keys(PARKING_DATA).length;

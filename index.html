@@ -250,7 +250,7 @@ function findMatch(input) {
 }
 
 // 驗證登記（完成驗證即登記完成；車牌留空，中籤後另行綁定）
-function verifyCode() {
+async function verifyCode() {
     hideAlert('alert1');
     let unit_no = document.getElementById('unit_no').value.trim().toUpperCase();
     const code = document.getElementById('code').value.trim();
@@ -275,6 +275,12 @@ function verifyCode() {
         }
     }
 
+    // 【強制雲端】未設定 Supabase 或 CDN 未載入 → 一律擋下，不允許單機模式
+    if (!window.SupabaseSync || !window.SupabaseSync.isSupabaseConfigured()) {
+        showAlert('alert1', '系統設定不完整（雲端資料庫未連線），登記功能已停用。請聯絡管理委員會。');
+        return;
+    }
+
     const btn = event.target;
     btn.disabled = true; btn.textContent = '驗證中...';
 
@@ -286,7 +292,18 @@ function verifyCode() {
         return;
     }
 
-    // 完成驗證＝登記完成（registerVerified 冪等；舊版已綁定資料完整保留）
+    // 雲端優先：必須成功寫入 Supabase 才算登記（不允許只存本機）
+    btn.textContent = '雲端登記中...';
+    try {
+        await window.SupabaseSync.pushRegistration(unit_no, entry.name);
+    } catch (e) {
+        console.error('雲端登記失敗', e);
+        showAlert('alert1', '雲端登記失敗（連線異常），本筆未完成登記，請稍後再試。');
+        btn.disabled = false; btn.textContent = '驗證';
+        return;
+    }
+
+    // 雲端成功後才寫本機快取（registerVerified 冪等；舊版已綁定資料完整保留）
     const reg = window.ParkingCore.registerVerified(unit_no, PARKING_DATA);
     btn.disabled = false; btn.textContent = '驗證';
     if (!reg.ok) {
@@ -409,7 +426,7 @@ function renderBindPlate(unit_no, spots, record) {
     }
 }
 
-function bindPlateConfirm() {
+async function bindPlateConfirm() {
     hideAlert('alertB2');
     const plate = document.getElementById('bind_plate').value.trim().toUpperCase();
 
@@ -418,17 +435,42 @@ function bindPlateConfirm() {
         return;
     }
 
+    // 【強制雲端】未設定 Supabase 或 CDN 未載入 → 一律擋下，不允許單機模式
+    if (!window.SupabaseSync || !window.SupabaseSync.isSupabaseConfigured()) {
+        showAlert('alertB2', '系統設定不完整（雲端資料庫未連線），綁定功能已停用。請聯絡管理委員會。');
+        return;
+    }
+
     const btn = event.target;
     btn.disabled = true; btn.textContent = '綁定中...';
 
     // 格式化與儲存走共用核心 ParkingCore（合併語意：抽籤分配紀錄保留）
+    const prevPlate = (getStorage()[currentUnit] || {}).plate || null;
     const bindResult = window.ParkingCore.bindPlate(currentUnit, plate, PARKING_DATA);
-    btn.disabled = false; btn.textContent = '確認綁定';
     if (!bindResult.ok) {
+        btn.disabled = false; btn.textContent = '確認綁定';
         showAlert('alertB2', bindResult.error || '綁定失敗');
         return;
     }
     const formatted = bindResult.entry.plate;
+
+    // 雲端優先：綁定必須成功寫入 Supabase；失敗則回滾本機快取，視為未完成綁定
+    btn.textContent = '雲端同步中...';
+    try {
+        await window.SupabaseSync.pushPlateBinding(currentUnit, formatted, PARKING_DATA[currentUnit].name);
+    } catch (e) {
+        console.error('雲端綁定失敗', e);
+        // 回滾：還原本機快取車牌欄位（抽籤分配紀錄保留）
+        try {
+            const storage = getStorage();
+            if (storage[currentUnit]) { storage[currentUnit].plate = prevPlate; }
+            localStorage.setItem('parking_bindings', JSON.stringify(storage));
+        } catch (e2) { console.error('回滾失敗', e2); }
+        showAlert('alertB2', '雲端綁定失敗（連線異常），本筆未完成綁定，請稍後再試。');
+        btn.disabled = false; btn.textContent = '確認綁定';
+        return;
+    }
+    btn.disabled = false; btn.textContent = '確認綁定';
 
     updateRegistrationStats();
     addFlowLog(currentUnit, '已綁定車牌');
@@ -563,6 +605,34 @@ window.addEventListener('DOMContentLoaded', () => {
     const fd = document.getElementById('footerDisclaimer');
     if (fd) fd.textContent = CORE.DISCLAIMERS.footer;
 
+    // 【強制雲端】未設定 → 紅色橫幅擋住並停用登記，不允許單機模式
+    if (!window.SupabaseSync || !window.SupabaseSync.isSupabaseConfigured()) {
+        const banner = document.createElement('div');
+        banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#dc2626;color:#fff;padding:12px 16px;text-align:center;font-weight:600;font-size:14px;';
+        banner.textContent = '⚠️ 系統設定不完整（雲端資料庫未連線），登記功能已停用。請聯絡管理委員會。';
+        document.body.appendChild(banner);
+        ['unit_no', 'code', 'bind_unit', 'bind_code'].forEach(id => {
+            const el = document.getElementById(id); if (el) el.disabled = true;
+        });
+        document.querySelectorAll('.card button, .btn').forEach(b => { b.disabled = true; b.style.opacity = '0.5'; });
+        return;
+    }
+
+    // 已設定 → 拉雲端資料合併進本機快取後，重繪全部統計（跨裝置即時可見）
+    window.SupabaseSync.syncSupabaseToLocalStorage()
+        .then(() => {
+            updateRegistrationStats();
+            renderLiveStatus();
+            renderHeaderStats();
+        })
+        .catch(e => {
+            console.error('初始雲端同步失敗', e);
+            const banner = document.createElement('div');
+            banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#dc2626;color:#fff;padding:12px 16px;text-align:center;font-weight:600;font-size:14px;';
+            banner.textContent = '⚠️ 雲端連線失敗，畫面資料可能不是最新，請重新整理頁面。';
+            document.body.appendChild(banner);
+        });
+
     updateRegistrationStats();
     document.getElementById('unit_no').focus();
     if (location.hash === '#bind') bindStart();
@@ -570,13 +640,20 @@ window.addEventListener('DOMContentLoaded', () => {
 </script>
 
 <script>
-// 資料插入（頁首統計）
-document.querySelector('.logo').insertAdjacentHTML('afterbegin', `
-    <div class="stats-box">
-        <p>📊 總住戶數: <strong>${Object.keys(PARKING_DATA).length}</strong>
-           | ✅ 已完成登記: <strong>${Object.keys(getStorage()).filter(k => getStorage()[k].bound_at).length}</strong></p>
-    </div>
-`);
+// 頁首統計（可重繪：初始渲染 + 雲端同步後更新）
+function renderHeaderStats() {
+    const el = document.getElementById('headerStats');
+    if (!el) return;
+    const registered = Object.keys(getStorage()).filter(k => getStorage()[k].bound_at).length;
+    el.innerHTML = '📊 總住戶數: <strong>' + Object.keys(PARKING_DATA).length + '</strong>' +
+        ' | ✅ 已完成登記: <strong>' + registered + '</strong>';
+}
+document.querySelector('.logo').insertAdjacentHTML('afterbegin',
+    '<div class="stats-box"><p id="headerStats"></p></div>');
+renderHeaderStats();
 </script>
+<script src="assets/supabase-config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script type="module" src="assets/supabase-sync.js"></script>
 </body>
 </html>
