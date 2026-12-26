@@ -1,0 +1,136 @@
+from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+import psycopg2
+import os
+from pgcrypto import pgp_sym_encrypt, pgp_sym_decrypt
+
+app = FastAPI(title="parking-api", version="1.0.0")
+
+# CORS：僅允許 GitHub Pages
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://rickchangtw.github.io"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+# DB 連線工廠（簡單版，實務上應用連線池）
+PG_KEY = os.getenv("PARKING_ENC_KEY", "migration-key-2026-dec")
+
+def get_db():
+    conn = psycopg2.connect(
+        host="10.43.51.133",
+        dbname="parking",
+        user="discourse",
+    )
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+# Pydantic 模型
+class VerifyIn(BaseModel):
+    unit_no: str
+    code: str
+
+class BindIn(BaseModel):
+    unit_no: str
+    plate: str
+
+class StatusOut(BaseModel):
+    unit_no: str
+    status: str
+    plate: str | None
+    assigned_spots: list
+
+# --- 端點 ---
+
+@app.get("/health", tags=["health"])
+async def health():
+    return {"ok": True}
+
+@app.post("/verify", tags=["verify"], status_code=status.HTTP_200_OK)
+async def verify(inp: VerifyIn, db = Depends(get_db)):
+    try:
+        with db.cursor() as cur:
+            cur.execute(
+                "SELECT verification_code_encrypted FROM parking.households WHERE unit_no = %s",
+                (inp.unit_no,)
+            )
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="查無此戶號")
+            encrypted_code = row[0]
+            # 解密比對
+            ok = pgp_sym_decrypt(encrypted_code, PG_KEY) == inp.code.encode()
+            if ok:
+                return {"ok": True, "unit_no": inp.unit_no}
+            else:
+                return {"ok": False, "error": "驗證碼錯誤"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/bind", tags=["bind"], status_code=status.HTTP_200_OK)
+async def bind(inp: BindIn, db = Depends(get_db)):
+    try:
+        with db.cursor() as cur:
+            # 檢查戶號是否存在
+            cur.execute("SELECT status, assigned_spots, plate FROM parking.households WHERE unit_no = %s", (inp.unit_no,))
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="查無此戶號")
+            status, assigned_spots_blob, existing_plate = row
+            # 僅中籤戶可綁（assigned_spots 非空）
+            import json
+            assigned_spots = json.loads(assigned_spots_blob) if assigned_spots_blob else []
+            if not assigned_spots:
+                raise HTTPException(status_code=403, detail="您未中籤本回合")
+            # 若已有車牌則視為重綁或更新
+            cur.execute(
+                "UPDATE parking.households SET plate = %s WHERE unit_no = %s",
+                (inp.plate, inp.unit_no)
+            )
+            db.commit()
+            return {"ok": True, "unit_no": inp.unit_no, "plate": inp.plate, "status": status}
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/lottery", tags=["lottery"], status_code=status.HTTP_200_OK)
+async def lottery(rounds: int = 1, db = Depends(get_db)):
+    # 簡化版：只標記一個抽籤回合，實際抽籤規則在 admin-logic.js
+    import json, datetime
+    with db.cursor() as cur:
+        cur.execute(
+            "INSERT INTO parking.lottery_rounds (round_time, rounds) VALUES (NOW(), %s) RETURNING id",
+            (rounds,)
+        )
+        rid = cur.fetchone()[0]
+        db.commit()
+        return {"ok": True, "round_id": rid, "rounds": rounds, "message": "抽籤回合已記錄，實際抽籤規則請參考 admin 後台"}
+    
+@app.get("/status/{unit_no}", tags=["status"], response_model=StatusOut)
+async def status(unit_no: str, db = Depends(get_db)):
+    try:
+        with db.cursor() as cur:
+            cur.execute(
+                "SELECT status, plate, assigned_spots FROM parking.households WHERE unit_no = %s",
+                (unit_no,)
+            )
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="查無此戶號")
+            st, plate, spots_blob = row
+            import json
+            spots = json.loads(spots_blob) if spots_blob else []
+            return {"unit_no": unit_no, "status": st, "plate": plate, "assigned_spots": spots}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
