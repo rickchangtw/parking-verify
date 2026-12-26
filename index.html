@@ -201,24 +201,8 @@
     </div>
 
 <script src="assets/parking-core.js"></script>
+<script src="assets/api-proxy.js"></script>
 <script>
-// P3: API 設定與代理（僅在 USE_API=true 時啟用；預設離線/快取模式）
-window.USE_API = false; // 預設離線；核決上線前改為 true
-window.API_BASE = 'https://sun.opc4u.shop/parking-api';
-
-// 簡單的 API 代理：先試遠端 API，失敗回傳 null（呼叫端自行從 localStorage 讀取）
-async function apiFetch(path, init = {}) {
-    if (window.USE_API === false) return null;
-    try {
-        const r = await fetch(`${API_BASE}${path}`, init);
-        if (!r.ok) throw new Error();
-        return await r.json();
-    } catch (e) {
-        console.warn('API unavailable, fallback to localStorage', e);
-        return null;
-    }
-}
-
 // ==================== 純前端模式 ====================
 // 流程：驗證登記（不綁車牌）→ 中籤公布後另開「車牌綁定」介面綁車牌
 // 嵌入式驗證碼資料 (快照: 2026-12-22)
@@ -267,7 +251,7 @@ function findMatch(input) {
 }
 
 // 驗證登記（完成驗證即登記完成；車牌留空，中籤後另行綁定）
-function verifyCode() {
+async function verifyCode() {
     hideAlert('alert1');
     let unit_no = document.getElementById('unit_no').value.trim().toUpperCase();
     const code = document.getElementById('code').value.trim();
@@ -297,20 +281,18 @@ function verifyCode() {
 
     const entry = PARKING_DATA[unit_no];
     // 生效碼驗證走共用核心 ParkingCore（與抽籤彩排同款；overrides 優先，回退資料原碼）
-    // P3: API 優先驗證（僅在 USE_API=true 時，成功則直接通過，否則走本機 ParkingCore）
+    // P3: API 優先驗證（僅在 USE_API=true 時）：API 命中 → apiVerified 跳過本機驗證，
+    //     續行與本機一致的登記＋統一導引流程；API 不可用 → 降級本機 ParkingCore。
+    let apiVerified = false;
     if (window.USE_API) {
         const r = await apiFetch('/verify', {
             method: 'POST',
             headers: {'Content-Type':'application/json'},
             body: JSON.stringify({unit_no, code})
         });
-        if (r && r.ok) {
-            showAlert('alert1', '驗證成功');
-            window.ParkingCore.registerVerified(unit_no, PARKING_DATA);
-            return;
-        }
+        if (r && r.ok) apiVerified = true;
     }
-    if (!window.ParkingCore.verifyCode(unit_no, code, PARKING_DATA).ok) {
+    if (!apiVerified && !window.ParkingCore.verifyCode(unit_no, code, PARKING_DATA).ok) {
         showAlert('alert1', '驗證碼錯誤');
         btn.disabled = false; btn.textContent = '驗證';
         return;
@@ -354,7 +336,7 @@ function bindBack() {
     document.getElementById('unit_no').focus();
 }
 
-function bindAuthVerify() {
+async function bindAuthVerify() {
     hideAlert('alertB1');
     let unit_no = document.getElementById('bind_unit').value.trim().toUpperCase();
     const code = document.getElementById('bind_code').value.trim();
@@ -379,22 +361,19 @@ function bindAuthVerify() {
         }
     }
 
-    // P3: API 優先驗證（僅在 USE_API=true 時，成功則直接通過，否則走本機 ParkingCore）
+    // P3: API 優先驗證（僅在 USE_API=true 時）：命中 → 跳過本機驗身；
+    //     API 不可用 → 降級本機 ParkingCore（不誤擋住戶）。
+    let bindApiVerified = false;
     if (window.USE_API) {
         const r = await apiFetch('/verify', {
             method: 'POST',
             headers: {'Content-Type':'application/json'},
             body: JSON.stringify({unit_no, code})
         });
-        if (r && r.ok) {
-            // API 通過，直接進入下一步（中籤檢查等）
-        } else {
-            showAlert('alertB1', '驗證碼錯誤');
-            return;
-        }
+        if (r && r.ok) bindApiVerified = true;
     }
-    // 重新驗身（共用核心）
-    if (!window.ParkingCore.verifyCode(unit_no, code, PARKING_DATA).ok) {
+    // 重新驗身（共用核心；API 已命中則跳過）
+    if (!bindApiVerified && !window.ParkingCore.verifyCode(unit_no, code, PARKING_DATA).ok) {
         showAlert('alertB1', '驗證碼錯誤');
         return;
     }
