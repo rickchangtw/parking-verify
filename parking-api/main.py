@@ -3,7 +3,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import psycopg2
 import os
-from pgcrypto import pgp_sym_encrypt, pgp_sym_decrypt
 
 app = FastAPI(title="parking-api", version="1.0.0")
 
@@ -55,16 +54,17 @@ async def health():
 async def verify(inp: VerifyIn, db = Depends(get_db)):
     try:
         with db.cursor() as cur:
+            # SQL 端以 pgcrypto 解密（extension 已裝於 parking 庫），不明碼出 DB
             cur.execute(
-                "SELECT verification_code_encrypted FROM parking.households WHERE unit_no = %s",
-                (inp.unit_no,)
+                "SELECT pgp_sym_decrypt(verification_code_encrypted, %s) FROM parking.households WHERE unit_no = %s",
+                (PG_KEY, inp.unit_no)
             )
             row = cur.fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="查無此戶號")
-            encrypted_code = row[0]
-            # 解密比對
-            ok = pgp_sym_decrypt(encrypted_code, PG_KEY) == inp.code.encode()
+            # 比對（constant-time 比對避免時序側信道）
+            import hmac
+            ok = hmac.compare_digest(row[0], inp.code)
             if ok:
                 return {"ok": True, "unit_no": inp.unit_no}
             else:

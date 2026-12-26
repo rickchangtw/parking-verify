@@ -1,7 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 import psycopg2
-from pgcrypto import pgp_sym_decrypt
 
 router = APIRouter(prefix="/verify", tags=["verify"])
 
@@ -22,11 +21,12 @@ class VerifyIn(BaseModel):
 async def verify(inp: VerifyIn, db = Depends(get_db)):
     try:
         with db.cursor() as cur:
-            cur.execute("SELECT verification_code_encrypted FROM parking.households WHERE unit_no = %s", (inp.unit_no,))
+            cur.execute("SELECT pgp_sym_decrypt(verification_code_encrypted, %s) FROM parking.households WHERE unit_no = %s", (PG_KEY, inp.unit_no))
             row = cur.fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="查無此戶號")
-            ok = pgp_sym_decrypt(row[0], PG_KEY) == inp.code.encode()
+            import hmac
+            ok = hmac.compare_digest(row[0], inp.code)
             return {"ok": ok, "unit_no": inp.unit_no, "error": "驗證碼錯誤" if not ok else None}
     except HTTPException:
         raise

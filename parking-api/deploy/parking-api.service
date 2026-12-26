@@ -1,0 +1,18 @@
+[Unit]
+Description=parking-api (FastAPI, sun community parking verify backend)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/parking-api
+ExecStart=/opt/parking-api/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8081 --workers 2
+Environment=PARKING_ENC_KEY=migration-key-2026-dec
+Environment=PGPASSWORD=discourse
+Restart=always
+RestartSec=3
+User=root
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
