@@ -202,6 +202,23 @@
 
 <script src="assets/parking-core.js"></script>
 <script>
+// P3: API 設定與代理（僅在 USE_API=true 時啟用；預設離線/快取模式）
+window.USE_API = false; // 預設離線；核決上線前改為 true
+window.API_BASE = 'https://sun.opc4u.shop/parking-api';
+
+// 簡單的 API 代理：先試遠端 API，失敗回傳 null（呼叫端自行從 localStorage 讀取）
+async function apiFetch(path, init = {}) {
+    if (window.USE_API === false) return null;
+    try {
+        const r = await fetch(`${API_BASE}${path}`, init);
+        if (!r.ok) throw new Error();
+        return await r.json();
+    } catch (e) {
+        console.warn('API unavailable, fallback to localStorage', e);
+        return null;
+    }
+}
+
 // ==================== 純前端模式 ====================
 // 流程：驗證登記（不綁車牌）→ 中籤公布後另開「車牌綁定」介面綁車牌
 // 嵌入式驗證碼資料 (快照: 2026-12-22)
@@ -280,6 +297,19 @@ function verifyCode() {
 
     const entry = PARKING_DATA[unit_no];
     // 生效碼驗證走共用核心 ParkingCore（與抽籤彩排同款；overrides 優先，回退資料原碼）
+    // P3: API 優先驗證（僅在 USE_API=true 時，成功則直接通過，否則走本機 ParkingCore）
+    if (window.USE_API) {
+        const r = await apiFetch('/verify', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({unit_no, code})
+        });
+        if (r && r.ok) {
+            showAlert('alert1', '驗證成功');
+            window.ParkingCore.registerVerified(unit_no, PARKING_DATA);
+            return;
+        }
+    }
     if (!window.ParkingCore.verifyCode(unit_no, code, PARKING_DATA).ok) {
         showAlert('alert1', '驗證碼錯誤');
         btn.disabled = false; btn.textContent = '驗證';
@@ -349,6 +379,20 @@ function bindAuthVerify() {
         }
     }
 
+    // P3: API 優先驗證（僅在 USE_API=true 時，成功則直接通過，否則走本機 ParkingCore）
+    if (window.USE_API) {
+        const r = await apiFetch('/verify', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({unit_no, code})
+        });
+        if (r && r.ok) {
+            // API 通過，直接進入下一步（中籤檢查等）
+        } else {
+            showAlert('alertB1', '驗證碼錯誤');
+            return;
+        }
+    }
     // 重新驗身（共用核心）
     if (!window.ParkingCore.verifyCode(unit_no, code, PARKING_DATA).ok) {
         showAlert('alertB1', '驗證碼錯誤');
