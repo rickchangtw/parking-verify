@@ -19,14 +19,15 @@ test.describe('P3 API 切換層：離線降級與命中行為', () => {
     test.skip(browserName === 'webkit', 'WebKit mouse coords broken on macOS 26 (environment bug)')
   })
 
-  test('A. 預設離線模式：驗證成功且零 API 外呼', async ({ page }) => {
+  test('A. 明示離線模式：驗證成功且零 API 外呼', async ({ page }) => {
     let apiHits = 0
     await page.route(API_RE, (route) => { apiHits++; return route.abort() })
     await page.goto(USER_PAGE)
     await page.evaluate(() => localStorage.clear())
     await page.reload()
-    // 預設 USE_API=false
-    expect(await page.evaluate(() => (window as unknown as { USE_API: boolean }).USE_API)).toBe(false)
+    // 預設 USE_API=true（P4.2 核決上線）；本測試明示關閉，鎖定離線零外呼降級路徑
+    expect(await page.evaluate(() => (window as unknown as { USE_API: boolean }).USE_API)).toBe(true)
+    await page.evaluate(() => { (window as unknown as { USE_API: boolean }).USE_API = false })
 
     await page.fill('#unit_no', UNIT)
     await page.fill('#code', CODE)
@@ -58,7 +59,8 @@ test.describe('P3 API 切換層：離線降級與命中行為', () => {
     await page.fill('#unit_no', UNIT)
     await page.fill('#code', '000000') // 錯碼也應通過：API 命中即跳過本機驗證（驗證權威在後端）
     await page.click('#step1 .btn-primary')
-    expect(verifyHits).toBe(1)
+    // route 計數為非同步遞增，同步斷言是競態（firefox 高載下 flake）——改 poll 等待
+    await expect.poll(() => verifyHits, { timeout: 5000 }).toBe(1)
     // 統一導引仍生效（API 分支續行本機登記流程）
     await expect(page.locator('#step3')).toBeVisible()
     await expect(page.locator('#resultCard')).toContainText('登記完成')

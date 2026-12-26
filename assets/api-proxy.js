@@ -6,8 +6,8 @@
 (function () {
   var w = typeof window !== 'undefined' ? window : globalThis;
 
-  // 預設離線／快取模式；核決上線後由部署配置切為 true
-  w.USE_API = false;
+  // P4.2 核決上線（創辦人 2026-12-26）：預設雲端模式；後端不可用時 apiFetch 回 null 自動降級本機
+  w.USE_API = true;
   w.API_BASE = 'https://sun.opc4u.shop/parking-api';
 
   /**

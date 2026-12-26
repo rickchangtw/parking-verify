@@ -50,6 +50,12 @@ async function tryVerifyOnUserPage(page: Page, unit: string, code: string): Prom
   await page.fill('#unit_no', unit)
   await page.fill('#code', code)
   await page.locator('#step1 button.btn-primary').click()
+  // P4.2：USE_API=true 時驗證含 apiFetch 網路等待，alert／step3 皆非同步出現——等任一落定再讀
+  await page.waitForFunction(() => {
+    const a = document.querySelector('#alert1')
+    const s3 = document.querySelector('#step3')
+    return Boolean((a && a.textContent && a.textContent.trim()) || (s3 && s3.classList.contains('active')))
+  }, null, { timeout: 10000 })
   return page.evaluate(() => document.querySelector('#alert1')?.textContent?.trim() || '')
 }
 

@@ -25,10 +25,16 @@ describe('api-proxy：P3 API 代理與降級契約', () => {
     vi.restoreAllMocks()
   })
 
-  it('① 預設 USE_API=false：apiFetch 回 null 且完全不發 fetch（離線模式零外呼）', async () => {
+  it('① 預設 USE_API=true（P4.2 核決上線）：重新載入模組驗證預設值為雲端模式', async () => {
+    // 以 query 變體強制重新執行模組（beforeEach 會手動覆寫，故預設值須經 fresh import 驗證）
+    await import('../assets/api-proxy.js?p4-default-check')
+    expect(w.USE_API).toBe(true)
+  })
+
+  it('①b 明示 USE_API=false：apiFetch 回 null 且完全不發 fetch（離線模式零外呼）', async () => {
+    w.USE_API = false
     const fetchSpy = vi.fn()
     vi.stubGlobal('fetch', fetchSpy)
-    expect(w.USE_API).toBe(false)
     const r = await w.apiFetch('/verify')
     expect(r).toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
