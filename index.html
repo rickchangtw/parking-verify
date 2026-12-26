@@ -160,6 +160,7 @@
         </div>
     </div>
 
+<script src="assets/parking-core.js"></script>
 <script>
 // ==================== 純前端模式 ====================
 // 嵌入式驗證碼資料 (快照: 2026-12-22)
@@ -228,9 +229,8 @@ function verifyCode() {
     btn.disabled = true; btn.textContent = '驗證中...';
     
     const entry = PARKING_DATA[unit_no];
-    // 生效碼 = 管理員蓋寫層（整批重發）優先，回退資料原碼
-    const overrides = (() => { try { return JSON.parse(localStorage.getItem('parking_code_overrides') || '{}'); } catch { return {}; } })();
-    if ((overrides[unit_no] || entry.code) !== code) {
+    // 生效碼驗證走共用核心 ParkingCore（與抽籤彩排同款；overrides 優先，回退資料原碼）
+    if (!window.ParkingCore.verifyCode(unit_no, code, PARKING_DATA).ok) {
         showAlert('alert1', '驗證碼錯誤');
         btn.disabled = false; btn.textContent = '驗證';
         return;
@@ -262,24 +262,14 @@ function bindPlate() {
     const btn = event.target;
     btn.disabled = true; btn.textContent = '綁定中...';
     
-    // 格式化車牌
-    const clean = plate.replace(/[-\s]/g, '');
-    let formatted = clean;
-    if (clean.length === 7 && /^[A-Z]{3}\d{4}$/.test(clean)) {
-        formatted = `${clean.slice(0,3)}-${clean.slice(3)}`;
-    } else if (clean.length === 6 && /^[A-Z]{2}\d{4}$/.test(clean)) {
-        formatted = `${clean.slice(0,2)}-${clean.slice(2)}`;
+    // 格式化與儲存走共用核心 ParkingCore（與抽籤彩排同款）
+    const bindResult = window.ParkingCore.bindPlate(currentUnit, plate, PARKING_DATA);
+    if (!bindResult.ok) {
+        showAlert('alert2', bindResult.error || '綁定失敗');
+        btn.disabled = false; btn.textContent = '確認綁定';
+        return;
     }
-    
-    // 儲存
-    const storage = getStorage();
-    storage[currentUnit] = {
-        plate: formatted,
-        name: PARKING_DATA[currentUnit].name,
-        code: currentCode,
-        bound_at: new Date().toISOString()
-    };
-    saveStorage(storage);
+    const formatted = bindResult.entry.plate;
 
     // 更新進度統計
     updateRegistrationStats();

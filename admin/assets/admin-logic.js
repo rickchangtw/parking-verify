@@ -1271,7 +1271,10 @@ function saveExcludedSpotsToStorage(excluded) {
   localStorage.setItem('parking_lottery_excluded', excluded.filter(s => s > 0).join(','));
 }
 
-function runLottery() {
+function runLottery(options = {}) {
+  const isTest = options.mode === 'test';
+  const operator = isTest ? 'admin_test' : 'admin';
+
   const storage = getStorage();
   const verifiedUnits = Object.keys(storage).filter(u => storage[u].plate && storage[u].bound_at);
   
@@ -1338,7 +1341,7 @@ function runLottery() {
     storage[unit].assigned_spots.push({ 
       spot: spot, 
       lottery_time: new Date().toISOString(), 
-      mode: 'official'
+      mode: isTest ? 'test' : 'official'
     });
     // 同步最後一次抽中的車位給向後相容的 assigned_spot 欄位
     storage[unit].assigned_spot = spot.toString().padStart(3, '0');
@@ -1349,7 +1352,7 @@ function runLottery() {
   broadcastUpdate('bindings');
   
   // 記錄抽籤審計
-  addAuditEntry(AUDIT_TYPES.LOTTERY_RUN, 'ALL', 'admin', { 
+  addAuditEntry(AUDIT_TYPES.LOTTERY_RUN, 'ALL', operator, { 
     count: results.length, 
     method: 'random_assignment',
     excluded_count: allExcluded.length,
@@ -1358,8 +1361,8 @@ function runLottery() {
     available_after_exclusion: availableSpots.length
   });
   
-  // 顯示結果 Modal
-  showLotteryResults(results);
+  // 顯示結果 Modal（測試模式則不彈出視窗，改在 #testResultArea 顯示報告)
+  if (!isTest) showLotteryResults(results);
   
   // 回傳結果供後續處理
   return results;
@@ -1439,9 +1442,12 @@ function showLotteryResults(results) {
   modal.querySelector('#lotteryModalClose').onclick = () => modal.close();
 }
 
-function publishLotteryToDiscourse(results) {
+function publishLotteryToDiscourse(results, options = {}) {
   // 將抽籤結果格式化為 Markdown
-  let md = '# 機車位抽籤結果\n\n';
+  const isTest = options.mode === 'test';
+  let md = isTest
+    ? '# 機車位抽籤結果（模擬／彩排預覽）\n\n> ⚠️ 此為抽籤彩排之模擬預覽，**未發佈**至真實 Discourse；正式公布須另行核決。\n\n'
+    : '# 機車位抽籤結果\n\n';
   md += `抽籤執行時間：${formatDateTime(new Date().toISOString())}\n\n`;
   md += '## 分配結果\n\n';
   md += '| 戶號 | 姓名 | 車牌 | 分配車位 |\n';
@@ -1609,156 +1615,188 @@ window.addEventListener('beforeunload', () => {
 const TEST_MODE_KEY = 'parking_test_mode_records';
 const TOTAL_SPOTS = 486;
 
-// 產生模擬已綁車牌住戶資料（比照正式流程）
-function generateTestUsers(count) {
-  const units = Object.keys(PARKING_DATA);
-  // 隨機抽樣：確保測試資料分布在各建築棟
-  const shuffled = [...units].sort(() => Math.random() - 0.5);
-  const selected = shuffled.slice(0, count);
-  const storage = getStorage();
+
+// 執行模擬抽籤並驗證（比照正式 runLottery 邏輯）
+// ============================================================
+// 彩排報告渲染（#testResultArea）＋ Markdown 預覽與 .md 下載
+// ============================================================
+let lastRehearsalPreview = null; // 暫存最近一次彩排的 Markdown 預覽，供下載
+
+function renderTestReport(verifiedCount, failedList, results, errorMsg, markdown) {
+  const resultArea = document.getElementById('testResultArea');
+  const resultOutput = document.getElementById('testResultOutput');
+  const previewArea = document.getElementById('testPreviewArea');
+  const previewOutput = document.getElementById('testPreviewOutput');
+  const downloadBtn = document.getElementById('downloadTestPreviewBtn');
+  resultArea.style.display = 'block';
+
+  if (errorMsg || !results) {
+    lastRehearsalPreview = null;
+    resultOutput.textContent = '抽籤彩排失敗\n==================\n原因：' + (errorMsg || '未知錯誤') + '\n驗證成功並綁定：' + verifiedCount + ' 戶\n驗證失敗（錯碼跳過）：' + failedList.length + ' 戶\n\n失敗路徑明細：\n' + failedList.map(f => '  ' + f.unit + '（' + f.reason + '）').join('\n');
+    if (previewArea) previewArea.style.display = 'none';
+    if (downloadBtn) downloadBtn.style.display = 'none';
+    return;
+  }
+
+  // 驗證分配結果完整性
+  const spots = results.map(r => parseInt(r.assigned_spot, 10));
+  const uniqueSpots = new Set(spots);
+  const allPass = uniqueSpots.size === results.length;
+
+  // 從審計取本回合車位池資訊（正式 runLottery 已寫入 available_after_exclusion）
+  let availableLine = '';
+  try {
+    const audits = JSON.parse(localStorage.getItem(STORAGE_KEY_AUDIT) || '[]');
+    const lr = audits.find(e => e.type === AUDIT_TYPES.LOTTERY_RUN && e.operator === 'admin_test');
+    if (lr && lr.metadata) availableLine = '可用車位數：' + lr.metadata.available_after_exclusion + ' (486 - ' + lr.metadata.excluded_count + ' 排除)\n';
+  } catch (e) { /* 審計讀取失敗不影響報告 */ }
+
+  const failedBlock = failedList.length > 0
+    ? '\n驗證失敗（錯碼跳過）：' + failedList.length + ' 戶\n  失敗路徑明細（每 10 戶 1 戶注入錯誤驗證碼）：\n' + failedList.map(f => '    ' + f.unit + '：預期 ' + f.expected + ' → 輸入 ' + f.input + '（' + f.reason + '）→ 跳過').join('\n')
+    : '\n驗證失敗（錯碼跳過）：0 戶（本次未模擬失敗路徑）';
+
+  const previewLines = results.slice(0, 10).map(r => '  ' + r.unit_no + ' ' + r.name + ' ' + r.plate + ' → ' + r.assigned_spot).join('\n');
+  const summary = '抽籤彩排報告（端到端模擬）\n==================\n'
+    + '模擬住戶數：' + (verifiedCount + failedList.length) + '\n'
+    + '驗證成功並綁定：' + verifiedCount + ' 戶（正式 verifyCode→bindPlate 邏輯）\n'
+    + failedBlock + '\n'
+    + availableLine
+    + '正式 runLottery 分配：' + results.length + ' 筆\n'
+    + '車位唯一檢查：' + (allPass ? '通過（無重複）' : '❌ 發現重複') + '\n'
+    + '多回合排除：正式 runLottery 自動涵蓋 assignedSpotSet（歷回合車位不再重發）\n'
+    + '發佈預覽：已產生 Markdown（未發佈至 Discourse，待創辦人核決）\n'
+    + '審計：已記錄（標記 test）\n'
+    + '整體結果：' + (allPass ? '✅ 彩排完成' : '❌ 發現錯誤') + '\n\n'
+    + '前 10 筆分配結果：\n' + previewLines + '\n'
+    + (results.length > 10 ? '  ... 共 ' + results.length + ' 筆' : '');
+
+  resultOutput.textContent = summary;
+
+  // 顯示 Markdown 預覽 + 下載按鈕
+  lastRehearsalPreview = markdown;
+  if (previewArea && previewOutput) {
+    previewArea.style.display = 'block';
+    previewOutput.textContent = markdown;
+  }
+  if (downloadBtn) {
+    downloadBtn.style.display = 'inline-block';
+    downloadBtn.onclick = function() {
+      if (!lastRehearsalPreview) return;
+      const blob = new Blob([lastRehearsalPreview], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'lottery_preview_test_' + new Date().toISOString().slice(0, 10) + '.md';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    };
+  }
+}
+
+// 執行端到端抽籤彩排（驗證 → 綁定 → 正式抽籤 → 預覽產出）
+// 重構說明：取代舊版「直接注入 storage」的簡化模擬。本函式現在：
+//   1) 逐戶走正式 verifyCode() → bindPlate()（與住戶端 index.html 同款驗證邏輯）
+//   2) 呼叫正式 runLottery({mode:'test'}) 分配車位（多回合排除自然涵蓋）
+//   3) 以 publishLotteryToDiscourse 產出 Markdown 預覽（不發佈至真實 Discourse）
+//   4) 全流程寫審計（標記 test）
+function runTestLottery(count) {
+  // ── 0. 防護：確認沒有非測試的正式綁定資料，避免彩排污染正式資料 ──
+  const existing = getStorage();
+  const realBindings = Object.keys(existing).filter(u => existing[u].plate && existing[u].bound_at && !existing[u].test_mode);
+  if (realBindings.length > 0) {
+    showToast(`偵測到 ${realBindings.length} 筆正式綁定資料，抽籤彩排需要乾淨環境。請先重置為正式環境或清除測試資料。`, 'error');
+    return;
+  }
+
+  // ── 1. 驗證 + 綁定階段（正式 verifyCode → bindPlate，與住戶端同款邏輯）──
+  const allUnits = Object.keys(PARKING_DATA);
+  for (let i = allUnits.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [allUnits[i], allUnits[j]] = [allUnits[j], allUnits[i]];
+  }
+  const selected = allUnits.slice(0, Math.min(count, allUnits.length));
+
+  const verified = [];   // 驗證成功並綁定的單位
+  const failedList = []; // 驗證失敗（錯碼）的單位
   const now = new Date().toISOString();
 
   selected.forEach((unit, idx) => {
-    const plate = `TEST-${String(idx + 1).padStart(4, '0')}`;
-    storage[unit] = {
-      code: PARKING_DATA[unit].code,
-      verified_at: now,
-      plate: plate,
-      bound_at: now,
-      test_mode: true
-    };
+    const entry = PARKING_DATA[unit];
+    if (!entry) return;
+
+    // 取真實生效碼（與住戶端 index.html 同款：overrides 優先，回退 PARKING_DATA 原碼）
+    const effectiveCode = window.ParkingCore.getEffectiveCode(unit, PARKING_DATA);
+    if (!effectiveCode) {
+      failedList.push({ unit, reason: '查無生效碼', expected: '-', input: '-' });
+      return;
+    }
+
+    // 模擬住戶輸入：每 10 戶 1 戶注入錯誤驗證碼（失敗路徑模擬）
+    const isFailureCase = (idx % 10 === 9);
+    const inputCode = isFailureCase ? ('FAKE-' + effectiveCode) : effectiveCode;
+
+    // 正式驗證邏輯（住戶端共用核心，與 index.html 同款：比對生效碼）
+    const vres = window.ParkingCore.verifyCode(unit, inputCode, PARKING_DATA);
+    if (!vres.ok) {
+      failedList.push({ unit, reason: '驗證碼錯誤', expected: effectiveCode, input: inputCode });
+      return;
+    }
+
+    // 正式綁定邏輯（住戶端共用核心：格式化車牌 + 寫入 storage）
+    // 車牌輸入 TEST-xxxx 經正式格式化（去連字號）→ 儲存為 TESTxxxx
+    const rawPlate = 'TEST-' + String(idx + 1).padStart(4, '0');
+    const bres = window.ParkingCore.bindPlate(unit, rawPlate, PARKING_DATA);
+    if (!bres.ok) {
+      failedList.push({ unit, reason: '綁定失敗: ' + (bres.error || '未知'), expected: effectiveCode, input: inputCode });
+      return;
+    }
+
+    // 補上測試標記（ParkingCore.bindPlate 不寫此欄；清除測試資料功能依賴此標記）
+    const st = getStorage();
+    st[unit].test_mode = true;
+    setStorage(st);
+
+    verified.push({ unit, name: entry.name, plate: bres.entry.plate, code: effectiveCode });
   });
 
-  setStorage(storage);
+  // 驗證階段審計（標記 test）
+  if (verified.length > 0) {
+    addAuditEntry(AUDIT_TYPES.PLATE_BOUND, 'ALL', 'admin_test', {
+      mode: 'test_rehearsal',
+      phase: 'verify_and_bind',
+      verified_count: verified.length,
+      failed_count: failedList.length,
+      failed_units: failedList.slice(0, 20).map(f => f.unit)
+    });
+  }
 
-  // 記錄測試資料索引（為了清除時能精確刪除）
-  const testRecords = JSON.parse(localStorage.getItem(TEST_MODE_KEY) || '[]');
-  testRecords.push({ count, units: selected, timestamp: now });
-  localStorage.setItem(TEST_MODE_KEY, JSON.stringify(testRecords));
-
-  return selected.length;
-}
-
-// 執行模擬抽籤並驗證（比照正式 runLottery 邏輯）
-function runTestLottery(count) {
-  // 先產生測試資料
-  const createdCount = generateTestUsers(count);
-
-  const storage = getStorage();
-  const verifiedUnits = Object.keys(storage).filter(u => storage[u].test_mode && storage[u].plate);
-
-  if (verifiedUnits.length === 0) {
-    showToast('沒有測試住戶資料，無法執行模擬抽籤', 'warning');
+  // ── 2. 呼叫正式 runLottery({mode:'test'}) ──
+  //    runLottery 會：取所有已綁車牌住戶 → 洗牌分配 → 寫 assigned_spots (mode:'test')
+  //    → 記錄 LOTTERY_RUN 審計（operator=admin_test, mode=test_simulation）
+  //    → 多回合排除（assignedSpotSet）自然涵蓋
+  if (verified.length === 0) {
+    showToast('沒有住戶通過驗證，無法執行抽籤彩排', 'warning');
+    renderTestReport(0, failedList, null, '沒有住戶通過驗證');
     return;
   }
 
-  // 可用車位池：486 - 14 排除車位
-  const userExcluded = getExcludedSpotsFromStorage();
-  const allExcluded = [...new Set([...FIXED_EXCLUDED_SPOTS, ...userExcluded])].sort((a, b) => a - b);
-  const allSpots = Array.from({length: TOTAL_SPOTS}, (_, i) => i + 1);
-  const availableSpots = allSpots.filter(s => !allExcluded.includes(s));
-
-  if (verifiedUnits.length > availableSpots.length) {
-    showToast(`測試住戶數 (${verifiedUnits.length}) 超過可用車位數 (${availableSpots.length})，請減少測試人數`, 'error');
+  const results = runLottery({ mode: 'test' });
+  if (!results) {
+    showToast('正式 runLottery 執行失敗（可能車位不足）', 'error');
+    renderTestReport(verified.length, failedList, null, 'runLottery 回傳失敗');
     return;
   }
 
-  // Fisher-Yates 洗牌
-  const shuffled = [...availableSpots];
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-  }
+  // ── 3. 產出 Markdown 預覽（publishLotteryToDiscourse；不發佈至真實 Discourse）──
+  const markdown = publishLotteryToDiscourse(results, { mode: 'test' });
 
-  // 分配車位並驗證
-  const results = [];
-  const assignedSet = new Set();
-  let pass = true;
-  const errors = [];
-
-  verifiedUnits.forEach((unit, i) => {
-    const spotNum = shuffled[i];
-    const formattedSpot = String(spotNum).padStart(3, '0');
-    assignedSet.add(spotNum);
-
-    // 驗證：車位未被排除
-    if (allExcluded.includes(spotNum)) {
-      pass = false;
-      errors.push(`${unit} 分配到排除車位 ${spotNum}`);
-    }
-    // 驗證：車位範圍 1~486
-    if (spotNum < 1 || spotNum > 486) {
-      pass = false;
-      errors.push(`${unit} 車位超出範圍 ${spotNum}`);
-    }
-    // 驗證：車位不重複
-    if (assignedSet.size !== i + 1) {
-      pass = false;
-      errors.push(`重複車位 ${spotNum}`);
-    }
-
-    // 寫入抽籤結果（標記為測試模式）
-    if (!storage[unit].assigned_spots) storage[unit].assigned_spots = [];
-    storage[unit].assigned_spots.push({ 
-      spot: spotNum, 
-      lottery_time: new Date().toISOString(), 
-      mode: 'test'
-    });
-    storage[unit].lottery_time = new Date().toISOString();
-    storage[unit].lottery_mode = 'test';
-
-    results.push({
-      unit_no: unit,
-      name: PARKING_DATA[unit]?.name || '未知',
-      plate: storage[unit].plate,
-      assigned_spot: formattedSpot,
-      excluded: allExcluded.includes(spotNum)
-    });
-  });
-
-  setStorage(storage);
-  broadcastUpdate('bindings');
-
-  // 記錄模擬抽籤審計
-  addAuditEntry(AUDIT_TYPES.LOTTERY_RUN, 'ALL', 'admin_test', {
-    count: results.length,
-    mode: 'test_simulation',
-    excluded_count: allExcluded.length,
-    excluded_list: allExcluded.join(',')
-  });
-
-  // 顯示結果
-  const resultArea = $('#testResultArea');
-  const resultOutput = $('#testResultOutput');
-  resultArea.style.display = 'block';
-
-  const summary = `
-模擬抽籤測試報告
-==================
-測試住戶數：${results.length}
-可用車位數：${availableSpots.length} (486 - ${allExcluded.length} 排除)
-分配車位數：${assignedSet.size}
-車位範圍：001 ~ 486
-排除車位：${allExcluded.join(', ')}
-重複檢查：${assignedSet.size === results.length ? '通過 (無重複)' : '失敗'}
-排除檢查：${errors.filter(e => e.includes('排除')).length === 0 ? '通過 (無排除車位被分配)' : '失敗'}
-範圍檢查：${errors.filter(e => e.includes('範圍')).length === 0 ? '通過 (全在 1~486)' : '失敗'}
-整體結果：${pass ? '✅ 全部通過' : '❌ 發現錯誤'}
-${errors.length > 0 ? '\n錯誤詳情：\n' + errors.join('\n') : ''}
-
-前 10 筆分配結果：
-${results.slice(0, 10).map(r => `  ${r.unit_no} ${r.name} ${r.plate} → ${r.assigned_spot}`).join('\n')}
-${results.length > 10 ? `  ... 共 ${results.length} 筆` : ''}
-  `.trim();
-
-  resultOutput.textContent = summary;
-  showToast(`模擬抽籤完成：${results.length} 筆，${pass ? '全部通過' : '有錯誤'}`, pass ? 'success' : 'error');
-
-  // 寫回 dashboard 統計
-  loadDashboard();
-  loadHouseholds();
-  loadPlates();
+  // ── 4. 顯示彩排報告 + 提供下載 ──
+  renderTestReport(verified.length, failedList, results, null, markdown);
+  showToast(`抽籤彩排完成：驗證 ${verified.length} 戶、失敗 ${failedList.length} 戶、分配 ${results.length} 筆`, 'success');
 }
+
 
 // 清除所有測試模式資料
 function clearTestData() {

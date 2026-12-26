@@ -115,24 +115,45 @@ describe('整批重發語義（regenCodesBtn → 蓋寫層）', () => {
   })
 })
 
-describe('靜態鍵名鎖：兩端引用同一 storage 鍵', () => {
+describe('靜態鍵名鎖：共用核心 ParkingCore 持有驗證邏輯', () => {
   const repoRoot = resolve(__dirname, '..')
   const indexHtml = readFileSync(resolve(repoRoot, 'index.html'), 'utf-8')
   const adminLogic = readFileSync(resolve(repoRoot, 'admin/assets/admin-logic.js'), 'utf-8')
+  const adminHtml = readFileSync(resolve(repoRoot, 'admin/admin.html'), 'utf-8')
+  const parkingCore = readFileSync(resolve(repoRoot, 'assets/parking-core.js'), 'utf-8')
 
-  it('index.html（讀取端）引用 parking_code_overrides', () => {
-    expect(indexHtml).toContain(OVERRIDES_KEY)
+  it('parking-core.js（共用核心，唯一讀取端）引用 parking_code_overrides', () => {
+    expect(parkingCore).toContain(OVERRIDES_KEY)
   })
 
   it('admin-logic.js（寫入端）引用 parking_code_overrides', () => {
     expect(adminLogic).toContain(OVERRIDES_KEY)
   })
 
-  it('住戶端與 admin 端讀取式都含「|| {}」預設與 JSON.parse（壞 JSON 防禦在兩端都在）', () => {
-    // index.html 內聯讀取式
-    expect(indexHtml).toContain("JSON.parse(localStorage.getItem('" + OVERRIDES_KEY + "') || '{}')")
+  it('住戶端 index.html 與抽籤彩排 admin-logic.js 都走共用核心（不得各自內聯驗證式）', () => {
+    // index.html 載入共用核心並委派（step1 驗證、step2 綁定）
+    expect(indexHtml).toContain('<script src="assets/parking-core.js"></script>')
+    expect(indexHtml).toContain('window.ParkingCore.verifyCode(')
+    expect(indexHtml).toContain('window.ParkingCore.bindPlate(')
+    // 抽籤彩排走同一核心（走正式驗證邏輯，不得自帶簡化副本）
+    expect(adminLogic).toContain('window.ParkingCore.verifyCode(')
+    expect(adminLogic).toContain('window.ParkingCore.bindPlate(')
+    expect(adminLogic).toContain('window.ParkingCore.getEffectiveCode(')
+    // admin.html 載入順序：核心在前（模組 admin-logic.js 依賴 window.ParkingCore）
+    expect(adminHtml).toContain('parking-core.js')
+    expect(adminHtml.indexOf('parking-core.js')).toBeLessThan(adminHtml.indexOf('parking-data.js'))
+  })
+
+  it('共用核心含「|| {}」預設與 JSON.parse（壞 JSON 防禦在核心）；admin 寫入端同式保留', () => {
+    // parking-core.js 內聯讀取式（getEffectiveCode 內）
+    expect(parkingCore).toContain("JSON.parse(localStorage.getItem(PARKING_CORE_OVERRIDES_KEY) || '{}')")
     // admin-logic.js 走常數包裝：getCodeOverrides() 內同式（STORAGE_KEY_CODE_OVERRIDES = 同一鍵名）
     expect(adminLogic).toContain("STORAGE_KEY_CODE_OVERRIDES = '" + OVERRIDES_KEY + "'")
     expect(adminLogic).toContain("JSON.parse(localStorage.getItem(STORAGE_KEY_CODE_OVERRIDES) || '{}')")
+  })
+
+  it('簡化模擬副本已移除：runTestLottery 不得自帶抽籤碼生成（走正式 verifyCode→runLottery）', () => {
+    expect(adminLogic).not.toContain('function generateTestUsers')
+    expect(adminLogic).toContain("runLottery({ mode: 'test' })")
   })
 })

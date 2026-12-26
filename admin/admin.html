@@ -424,8 +424,8 @@
           <header class="card-header"><h2 id="diagnosticTitle">抽籤診斷模擬</h2></header>
           <div class="setting-item diagnostic">
             <div class="setting-info">
-              <h3>模擬抽籤測試</h3>
-              <p>產生模擬已綁車牌住戶資料並執行抽籤驗證，比照正式流程執行。測試資料標記為 <code>test_mode</code>，不影響正式資料。</p>
+              <h3>抽籤彩排（端到端模擬）</h3>
+              <p>逐戶走正式驗證流程（verifyCode → bindPlate），再以正式 runLottery 分配車位，最後產出 Discourse 公布預覽（<strong>不發佈</strong>，僅供彩排）。每 10 戶 1 戶注入錯誤驗證碼以模擬失敗路徑。測試資料標記為 <code>test_mode</code>，不影響正式資料。</p>
             </div>
             <div style="display:flex; flex-direction:column; gap:0.75rem;">
               <div style="display:flex; align-items:center; gap:0.5rem;">
@@ -439,8 +439,13 @@
                 <button class="btn btn-danger" id="resetToProductionBtn">重置為正式環境</button>
               </div>
               <div id="testResultArea" style="margin-top:1rem; display:none;">
-                <h4>測試結果</h4>
+                <h4>彩排報告</h4>
                 <pre id="testResultOutput" style="background:var(--card); border:1px solid var(--border); border-radius:var(--radius-sm); padding:0.75rem; font-size:0.85rem; overflow-x:auto; color:var(--foreground);"></pre>
+              </div>
+              <div id="testPreviewArea" style="margin-top:1rem; display:none;">
+                <h4>Discourse 公布預覽（模擬，未發佈）</h4>
+                <pre id="testPreviewOutput" style="background:var(--card); border:1px solid var(--border); border-radius:var(--radius-sm); padding:0.75rem; font-size:0.85rem; overflow-x:auto; max-height:20rem; color:var(--foreground);"></pre>
+                <button class="btn btn-secondary" id="downloadTestPreviewBtn" style="margin-top:0.5rem; display:none;">下載預覽 .md</button>
               </div>
             </div>
           </div>
@@ -533,6 +538,7 @@
     </div>
   </dialog>
 
+  <script src="../assets/parking-core.js"></script>
   <script src="parking-data.js"></script>
   <script type="module" src="assets/admin-logic.js"></script>
 </body>

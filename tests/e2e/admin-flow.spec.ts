@@ -7,7 +7,8 @@
 //   4) 按鈕所在分頁：startLotteryBtn/regenCodesBtn 在「儀表板」、exportHouseholdsBtn 在「戶籍管理」、
 //      excludedSpotsInput/manageExcludedSpotsBtn/runTestLotteryBtn 在「設定」；
 //      #lotteryModal 開啟時攔截分頁點擊，先關閉再切分頁
-//   5) runTestLottery（診斷模擬）不經 confirm，結果顯示在 #testResultArea 而非 #lotteryModal
+//   5) runTestLottery（抽籤彩排）不經 confirm，報告顯示在 #testResultArea 而非 #lotteryModal；
+//      存在正式綁定時會 toast 防護拒絕執行（詳 tests/e2e/test-lottery-rehearsal.spec.ts）
 //   6) 本機 WebKit 滑鼠座標錯亂（環境 bug）→ beforeEach 統一 skip，chromium+firefox 為主要覆蓋
 
 import { test, expect, Page } from '@playwright/test'
@@ -326,10 +327,16 @@ test.describe('手動排除車位（設定分頁）', () => {
     await page.click('#lotteryModalClose')
     await expect(page.locator('#lotteryModal')).toBeHidden()
 
-    // 診斷模擬也讀同一份排除清單：可用 = 470
+    // 抽籤彩排防護：存在正式綁定（非 test_mode）時必須拒絕執行，避免彩排污染正式資料
+    // （彩排的「正式流程 + 同份排除清單」驗證移至 tests/e2e/test-lottery-rehearsal.spec.ts，於乾淨環境執行）
     await page.click('.tab-btn[data-tab="settings"]')
     await page.fill('#testUserCount', '50')
     await page.click('#runTestLotteryBtn')
-    await expect(page.locator('#testResultArea')).toContainText('可用車位數：470')
+    await expect(page.locator('.toast-container')).toContainText('正式綁定')
+    const testModeCount = await page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('parking_bindings') || '{}')
+      return Object.values(s as Record<string, { test_mode?: boolean }>).filter(e => e.test_mode).length
+    })
+    expect(testModeCount).toBe(0)
   })
 })
