@@ -1,7 +1,4 @@
-// Supabase 雲端設定（單一配置檔：index.html 與 admin/admin.html 共用，金鑰只需填這裡）
-// 強制雲端模式：url/anonKey 留空時，前台登記/綁定功能自動停用（紅色橫幅）、後台顯示明確警告。
-// 填值來源：supabase-setup.md 步驟 1（Settings → API）
 window.PARKING_SUPABASE = {
-  url: '',      // ← 填入 https://您的專案.supabase.co
-  anonKey: ''   // ← 填入 anon public key（格式 eyJhbGciOiJ...）
+  url: 'https://aknglcgwlpddqvzupfdz.supabase.co',   // Project URL（Singapore）
+  anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFrbmdsY2d3bHBkZHF2enVwZmR6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgyNzU3NzIsImV4cCI6MjExMzg1MTc3Mn0.uvigEx8I1-IO4bIl9cpaU6Y7KAiPbIIUqddFtTEqclU'   // anon public key（RLS 保護，公開-safe；詳 supabase-setup.md）
 };
