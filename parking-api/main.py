@@ -132,7 +132,7 @@ class AssignItem(BaseModel):
 
 class AssignIn(BaseModel):
     round_id: str = ""
-    assignments: List[AssignItem]
+    assignments: list[AssignItem]
 
 @app.get("/registrations", tags=["lottery"])
 async def registrations(db = Depends(get_db)):
