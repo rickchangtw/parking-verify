@@ -63,8 +63,12 @@ async def verify(inp: VerifyIn, db = Depends(get_db)):
             if not row:
                 raise HTTPException(status_code=404, detail="查無此戶號")
             # 比對（constant-time 比對避免時序側信道）
+            # 前導 0 寬容（2026-12-26 核決）：5 位輸入補前導 0 再比一次（全庫碼皆 6 位，唯一對應）
             import hmac
-            ok = hmac.compare_digest(row[0], inp.code)
+            given = inp.code
+            ok = hmac.compare_digest(row[0], given) or (
+                len(given) == 5 and hmac.compare_digest(row[0], "0" + given)
+            )
             if ok:
                 return {"ok": True, "unit_no": inp.unit_no}
             else:
