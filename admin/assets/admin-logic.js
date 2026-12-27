@@ -1271,6 +1271,75 @@ function saveExcludedSpotsToStorage(excluded) {
   localStorage.setItem('parking_lottery_excluded', excluded.filter(s => s > 0).join(','));
 }
 
+// ── 核決 #3（2026-12-27）：中籤結果同步（失敗可補傳、不重抽）──
+// assign 端點冪等（同 spot 不重複發放），故補傳安全；中籤結果一經抽出即定案（本機＋審計），
+// 網路失敗只影響「上傳 DB」這一步，以「待同步」橫幅＋一鍵補傳解決。
+const STORAGE_KEY_LOTTERY_PENDING = 'lottery_pending_sync';
+
+async function pushLotteryAssignments(results, roundId) {
+  if (!window.apiFetch) return null;
+  return await window.apiFetch('/lottery/assign', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      round_id: roundId,
+      assignments: results.map((r) => ({ unit_no: r.unit_no, spot: parseInt(r.assigned_spot, 10) })),
+    }),
+  });
+}
+
+function queueLotterySync(results) {
+  // 合併保留既有待同步（多次失敗不互相覆蓋；同 spot 冪等，重複項無害）
+  let pending = [];
+  try { pending = JSON.parse(localStorage.getItem(STORAGE_KEY_LOTTERY_PENDING) || '[]'); } catch (e) { /* 重置 */ }
+  const seen = new Set(pending.map((r) => r.unit_no + ':' + r.assigned_spot));
+  for (const r of results) {
+    const key = r.unit_no + ':' + r.assigned_spot;
+    if (!seen.has(key)) { pending.push({ unit_no: r.unit_no, assigned_spot: r.assigned_spot }); seen.add(key); }
+  }
+  localStorage.setItem(STORAGE_KEY_LOTTERY_PENDING, JSON.stringify(pending));
+  renderPendingSyncBanner();
+}
+
+function getLotteryPending() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY_LOTTERY_PENDING) || '[]'); }
+  catch { return []; }
+}
+
+async function retryLotterySync() {
+  const pending = getLotteryPending();
+  if (!pending.length) { hidePendingSyncBanner(); return; }
+  const res = await pushLotteryAssignments(pending, 'retry-' + Date.now());
+  if (res && res.ok) {
+    localStorage.removeItem(STORAGE_KEY_LOTTERY_PENDING);
+    hidePendingSyncBanner();
+    showToast(`待同步中籤結果已補傳完成（成功 ${res.assigned.length} 筆、略過 ${res.skipped.length} 筆），住戶可綁車牌`, 'success');
+  } else {
+    showToast('補傳仍失敗——中籤結果持續保存在本機，稍後再試；抽籤結果不需重抽', 'error');
+  }
+}
+
+function renderPendingSyncBanner() {
+  const pending = getLotteryPending();
+  const existing = document.getElementById('lotteryPendingSyncBanner');
+  if (!pending.length) { if (existing) existing.remove(); return; }
+  if (existing) existing.remove();
+  const banner = document.createElement('div');
+  banner.id = 'lotteryPendingSyncBanner';
+  banner.setAttribute('role', 'alert');
+  banner.style.cssText = 'position:sticky;top:0;z-index:900;display:flex;align-items:center;gap:12px;padding:10px 16px;background:#7c2d12;color:#fff;font-size:14px;';
+  banner.innerHTML = `
+    <span>⚠️ 有 ${pending.length} 筆中籤結果尚未同步至伺服器（住戶暫時無法綁車牌）。抽籤結果已保存，<strong>不需重抽</strong>。</span>
+    <button id="retryLotterySyncBtn" class="btn btn-sm" style="background:#fff;color:#7c2d12;border:none;padding:4px 12px;cursor:pointer;font-weight:600;">立即補傳</button>`;
+  document.body.prepend(banner);
+  banner.querySelector('#retryLotterySyncBtn').onclick = retryLotterySync;
+}
+
+function hidePendingSyncBanner() {
+  const el = document.getElementById('lotteryPendingSyncBanner');
+  if (el) el.remove();
+}
+
 async function runLottery(options = {}) {
   const isTest = options.mode === 'test';
   const operator = isTest ? 'admin_test' : 'admin';
@@ -1378,20 +1447,14 @@ async function runLottery(options = {}) {
   broadcastUpdate('bindings');
 
   // ── 核決 #3（2026-12-27）：中籤結果上傳 DB（住戶端 /bind 以 DB assigned_spots 為準）──
-  // API 不可用 → 僅存本機（toast 提醒管理員，可稍後重開頁面重送；assign 冪等）。
-  if (!isTest && results.length && window.apiFetch && apiRoundId) {
-    const pres = await window.apiFetch('/lottery/assign', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        round_id: apiRoundId,
-        assignments: results.map((r) => ({ unit_no: r.unit_no, spot: parseInt(r.assigned_spot, 10) })),
-      }),
-    });
-    if (pres && pres.ok) {
-      showToast(`中籤結果已同步至伺服器（成功 ${pres.assigned.length} 筆、略過 ${pres.skipped.length} 筆），住戶可綁車牌`, 'success');
+  // 同步失敗 → 結果永久留在本機並掛「待同步」橫幅，之後一鍵補傳即可（不重抽——assign 冪等不會重複發放）。
+  if (!isTest && results.length) {
+    const ok = await pushLotteryAssignments(results, apiRoundId || 'manual-' + Date.now());
+    if (ok) {
+      showToast(`中籤結果已同步至伺服器（成功 ${ok.assigned.length} 筆、略過 ${ok.skipped.length} 筆），住戶可綁車牌`, 'success');
     } else {
-      showToast('⚠️ 伺服器同步失敗——中籤結果僅存本機，請檢查 API 後重啟頁面再抽（assign 冪等不重複發放）', 'error');
+      queueLotterySync(results);
+      showToast('⚠️ 伺服器同步失敗——中籤結果已保存本機，修好網路後點「立即補傳」即可，不需重抽', 'error', 8000);
     }
   }
 
@@ -1643,6 +1706,9 @@ function init() {
 
   // 檢查殘留測試資料
   checkTestDataRemnant();
+
+  // 核決 #3：檢查待同步的中籤結果（上次抽籤 API 同步失敗者），掛橫幅供一鍵補傳
+  renderPendingSyncBanner();
 }
 
 // 啟動
