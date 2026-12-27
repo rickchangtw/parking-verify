@@ -17,9 +17,13 @@ test.describe('機車位驗證系統 E2E（新流程：登記與綁定分離）'
     // 頁面正常載入、任何 page.click 都 30s 落空（鍵盤事件正常）。
     // chromium + firefox 全綠；純斷言測試（無 click）在 webkit 仍可通過，佐證非產品缺陷。
     test.skip(browserName === 'webkit', 'WebKit mouse coords broken on macOS 26 (environment bug)')
+    // 核決 #1（2026-12-27）：後端 /verify 成功會回寫 DB（status='verified'）——
+    // 本 spec 測本機流程，必須斷開 API，避免 E2E 汙染線上登記資料。
+    await page.route(/parking-api/, (route) => route.abort())
     await page.goto(USER_PAGE)
     await page.evaluate(() => localStorage.clear())
     await page.reload()
+    await page.evaluate(() => { (window as unknown as { USE_API: boolean }).USE_API = false })
   })
 
   // ── ①驗證登記（車牌留空；完成即導引即時登記狀態） ──

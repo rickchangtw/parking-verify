@@ -70,6 +70,13 @@ async def verify(inp: VerifyIn, db = Depends(get_db)):
                 len(given) == 5 and hmac.compare_digest(row[0], "0" + given)
             )
             if ok:
+                # 核決 #1（2026-12-27）：驗證成功即登記——回寫 DB（冪等；僅 pending 昇 verified，不覆寫中籤/綁定態）
+                cur.execute(
+                    "UPDATE parking.households SET status='verified', updated_at=NOW() "
+                    "WHERE unit_no=%s AND status='pending'",
+                    (inp.unit_no,)
+                )
+                db.commit()
                 return {"ok": True, "unit_no": inp.unit_no}
             else:
                 return {"ok": False, "error": "驗證碼錯誤"}
@@ -119,6 +126,19 @@ async def lottery(rounds: int = 1, db = Depends(get_db)):
         db.commit()
         return {"ok": True, "round_id": rid, "rounds": rounds, "message": "抽籤回合已記錄，實際抽籤規則請參考 admin 後台"}
     
+@app.get("/stats", tags=["verify"])
+async def stats(db = Depends(get_db)):
+    # 核決 #1（2026-12-27）：全體登記統計（跨裝置唯一真相；前端「已登記 N/總數」以此為準）
+    try:
+        with db.cursor() as cur:
+            cur.execute("SELECT count(*) FROM parking.households")
+            total = cur.fetchone()[0]
+            cur.execute("SELECT count(*) FROM parking.households WHERE status='verified'")
+            registered = cur.fetchone()[0]
+        return {"registered": registered, "total": total}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/status/{unit_no}", tags=["status"], response_model=StatusOut)
 async def status(unit_no: str, db = Depends(get_db)):
     try:
