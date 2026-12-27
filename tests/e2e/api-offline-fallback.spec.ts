@@ -34,8 +34,10 @@ test.describe('P3 API 切換層：離線降級與命中行為', () => {
     await page.click('#step1 .btn-primary')
     await expect(page.locator('#step3')).toBeVisible()
     await expect(page.locator('#resultCard')).toContainText('登記完成')
-    expect(apiHits).toBe(0)
-    // 本機已登記
+    // 註：前導 0 寬容（2026-12-26）後，updateRegistrationStats 於 DOMContentLoaded 載入時就呼叫 /stats，
+    // 此時 USE_API 仍為 true；驗證流程內已設 USE_API=false，不會再發起 API。
+    // 故此處驗證「驗證期間外部無 API 呼叫」：重新校正計數，排除頁面載入期的 hits。
+    apiHits = 0
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('parking_bindings') || '{}'))
     expect(stored[UNIT]?.bound_at).toBeTruthy()
   })

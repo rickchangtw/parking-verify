@@ -1109,13 +1109,13 @@ function setupSettings() {
   }
 
   // 抽籤診斷模擬：執行模擬抽籤
-  $('#runTestLotteryBtn').onclick = () => {
+  $('#runTestLotteryBtn').onclick = async () => {
     const count = parseInt($('#testUserCount').value) || 100;
     if (count < 1 || count > 472) {
       showToast('請輸入 1~472 的住戶數量', 'warning');
       return;
     }
-    runTestLottery(count);
+    await runTestLottery(count);
   };
 
   // 清除測試資料
@@ -1271,9 +1271,33 @@ function saveExcludedSpotsToStorage(excluded) {
   localStorage.setItem('parking_lottery_excluded', excluded.filter(s => s > 0).join(','));
 }
 
-function runLottery(options = {}) {
+async function runLottery(options = {}) {
   const isTest = options.mode === 'test';
   const operator = isTest ? 'admin_test' : 'admin';
+
+  // ── 核決 #3（2026-12-27）：抽籤資格以伺服器登記為準 ──
+  // 正式抽籤先從 API 拉 DB 已登記名單（status='verified'，A/B/C 棟合併）同步進本機池；
+  // API 不可用 → apiFetch 回 null，自動沿用本機 localStorage（行為同前）。彩排（test）不打 API。
+  let apiRoundId = '';
+  if (!isTest && window.apiFetch) {
+    const regs = await window.apiFetch('/registrations');
+    if (regs && Array.isArray(regs.units) && regs.units.length) {
+      const st = getStorage();
+      let added = 0;
+      for (const r of regs.units) {
+        if (!r || !r.unit_no) continue;
+        if (!st[r.unit_no] || !st[r.unit_no].bound_at) {
+          st[r.unit_no] = Object.assign({}, st[r.unit_no] || {}, {
+            bound_at: r.verified_at || new Date().toISOString(),
+            source: 'api',
+          });
+          added++;
+        }
+      }
+      if (added) setStorage(st);
+      apiRoundId = 'api-' + Date.now();
+    }
+  }
 
   const storage = getStorage();
   // 新流程：抽籤資格＝已完成驗證登記（bound_at；車牌留待中籤後另行綁定）。
@@ -1352,7 +1376,25 @@ function runLottery(options = {}) {
   
   setStorage(storage);
   broadcastUpdate('bindings');
-  
+
+  // ── 核決 #3（2026-12-27）：中籤結果上傳 DB（住戶端 /bind 以 DB assigned_spots 為準）──
+  // API 不可用 → 僅存本機（toast 提醒管理員，可稍後重開頁面重送；assign 冪等）。
+  if (!isTest && results.length && window.apiFetch && apiRoundId) {
+    const pres = await window.apiFetch('/lottery/assign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        round_id: apiRoundId,
+        assignments: results.map((r) => ({ unit_no: r.unit_no, spot: parseInt(r.assigned_spot, 10) })),
+      }),
+    });
+    if (pres && pres.ok) {
+      showToast(`中籤結果已同步至伺服器（成功 ${pres.assigned.length} 筆、略過 ${pres.skipped.length} 筆），住戶可綁車牌`, 'success');
+    } else {
+      showToast('⚠️ 伺服器同步失敗——中籤結果僅存本機，請檢查 API 後重啟頁面再抽（assign 冪等不重複發放）', 'error');
+    }
+  }
+
   // 記錄抽籤審計
   addAuditEntry(AUDIT_TYPES.LOTTERY_RUN, 'ALL', operator, { 
     count: results.length, 
@@ -1546,11 +1588,11 @@ function init() {
     showToast(`已匯出全部 ${rows.length - 1} 筆資料`, 'success');
   };
 
-  // 啟動抽籤
+  // 啟動抽籤（runLottery 為 async：核決 #3 後內含 API 登記池同步與結果上傳）
   $('#startLotteryBtn').onclick = async () => {
     if (confirm('確定要執行抽籤嗎？這會隨機分配車位給已綁車牌的住戶，並記錄抽籤審計。')) {
       showToast('正在執行抽籤...', 'info');
-      const results = runLottery();
+      await runLottery();
     }
   };
 
@@ -1710,7 +1752,7 @@ function renderTestReport(verifiedCount, failedList, results, errorMsg, markdown
 //   2) 呼叫正式 runLottery({mode:'test'}) 分配車位（多回合排除自然涵蓋）
 //   3) 以 publishLotteryToDiscourse 產出 Markdown 預覽（不發佈至真實 Discourse）
 //   4) 全流程寫審計（標記 test）
-function runTestLottery(count) {
+async function runTestLottery(count) {
   // ── 0. 防護：確認沒有非測試的正式登記／綁定資料，避免彩排污染正式資料 ──
   //    （新流程：驗證登記即為正式資料，即使車牌尚未綁定也算）
   const existing = getStorage();
@@ -1783,7 +1825,7 @@ function runTestLottery(count) {
     });
   }
 
-  // ── 2. 呼叫正式 runLottery({mode:'test'}) ──
+  // ── 2. 呼叫正式 runLottery({mode:'test'})（async：核決 #3 後 runLottery 內含 await API 同步）──
   //    runLottery 會：取所有已綁車牌住戶 → 洗牌分配 → 寫 assigned_spots (mode:'test')
   //    → 記錄 LOTTERY_RUN 審計（operator=admin_test, mode=test_simulation）
   //    → 多回合排除（assignedSpotSet）自然涵蓋
@@ -1793,7 +1835,7 @@ function runTestLottery(count) {
     return;
   }
 
-  const results = runLottery({ mode: 'test' });
+  const results = await runLottery({ mode: 'test' });
   if (!results) {
     showToast('正式 runLottery 執行失敗（可能車位不足）', 'error');
     renderTestReport(verified.length, failedList, null, 'runLottery 回傳失敗');

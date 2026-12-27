@@ -29,6 +29,9 @@ const FIXED_EXCLUDED = [335, 336, 337, 338, 339, 340, 341, 342, 33, 34, 35, 36, 
 
 // 登入態注入：admin-logic.js checkAuth() 讀 sessionStorage
 async function gotoAdminAsAuthed(page: Page): Promise<void> {
+  // 核決 #3（2026-12-27）：admin 抽籤會打 /registrations／/lottery/assign——
+  // E2E 必須斷開 API，避免汙染線上 DB（use addInitScript 設 USE_API=false 會被 api-proxy.js 覆寫，故用 route abort）。
+  await page.route(/parking-api/, (route) => route.abort())
   await page.addInitScript(() => {
     sessionStorage.setItem('admin_auth', 'true')
     sessionStorage.setItem('admin_login_time', Date.now().toString())

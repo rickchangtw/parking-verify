@@ -23,6 +23,8 @@ const ADMIN_PAGE = '/admin/admin.html'
 const FIXED_EXCLUDED = [335, 336, 337, 338, 339, 340, 341, 342, 33, 34, 35, 36, 37, 109]
 
 async function gotoAdminAsAuthed(page: Page): Promise<void> {
+  // 核決 #3（2026-12-27）：admin 抽籤會打 /registrations／/lottery/assign——E2E 斷開 API 防汙染線上 DB
+  await page.route(/parking-api/, (route) => route.abort())
   await page.addInitScript(() => {
     sessionStorage.setItem('admin_auth', 'true')
     sessionStorage.setItem('admin_login_time', Date.now().toString())

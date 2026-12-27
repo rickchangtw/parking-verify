@@ -28,3 +28,39 @@ it('E2E 隔離：verification-flow 斷開 API（核決 #1 防汙染線上 DB）'
   expect(spec).toMatch(/route\(\s*\/parking-api\/\s*,\s*\(route\) => route\.abort\(\)\)/)
   expect(spec).toContain('USE_API = false')
 })
+
+// ── 核決 #3（2026-12-27）：抽籤資格＝DB 已登記（A/B/C 合併同抽）；中籤結果落 DB；剩餘車位下一場次 ──
+
+it('後端提供 GET /registrations（DB verified 為抽籤池）', () => {
+  const main = readFileSync('parking-api/main.py', 'utf8')
+  expect(main).toContain('@app.get("/registrations"')
+  expect(main).toMatch(/WHERE status='verified'/)
+})
+
+it('後端提供 POST /lottery/assign（spot 唯一性＋狀態防護＋冪等）', () => {
+  const main = readFileSync('parking-api/main.py', 'utf8')
+  expect(main).toContain('@app.post("/lottery/assign"')
+  expect(main).toMatch(/超出 1~486/) // spot 範圍防護
+  expect(main).toMatch(/車位已配給/) // 跨戶唯一防護
+  expect(main).toMatch(/非 verified/) // 戶狀態防護
+  expect(main).toMatch(/已中籤（冪等）/)
+})
+
+it('admin 抽籤：正式模式同步 API 登記池＋結果上傳 DB；彩排不打 API', () => {
+  const logic = readFileSync('admin/assets/admin-logic.js', 'utf8')
+  expect(logic).toMatch(/async function runLottery/)
+  expect(logic).toMatch(/window\.apiFetch\('\/registrations'\)/)
+  expect(logic).toMatch(/\/lottery\/assign/)
+  expect(logic).toMatch(/!isTest && window\.apiFetch/) // test 模式跳過 API
+})
+
+it('admin 頁載入 api-proxy.js（API 優先、失敗自動降級本機）', () => {
+  const html = readFileSync('admin/admin.html', 'utf8')
+  expect(html).toContain('../assets/api-proxy.js')
+})
+
+it('E2E 隔離：admin 抽籤 specs 斷開 API（防汙染線上 DB）', () => {
+  for (const f of ['tests/e2e/admin-flow.spec.ts', 'tests/e2e/test-lottery-rehearsal.spec.ts']) {
+    expect(readFileSync(f, 'utf8')).toMatch(/route\(\s*\/parking-api\/\s*,\s*\(route\) => route\.abort\(\)\)/)
+  }
+})

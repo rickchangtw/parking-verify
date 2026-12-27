@@ -126,6 +126,83 @@ async def lottery(rounds: int = 1, db = Depends(get_db)):
         db.commit()
         return {"ok": True, "round_id": rid, "rounds": rounds, "message": "抽籤回合已記錄，實際抽籤規則請參考 admin 後台"}
     
+class AssignItem(BaseModel):
+    unit_no: str
+    spot: int
+
+class AssignIn(BaseModel):
+    round_id: str = ""
+    assignments: List[AssignItem]
+
+@app.get("/registrations", tags=["lottery"])
+async def registrations(db = Depends(get_db)):
+    # 核決 #3（2026-12-27）：抽籤資格＝已完成驗證登記（DB status='verified'），
+    # A/B/C 棟合併同抽；admin 後台以本名單為抽籤池（API 不可用→回退本機 localStorage）。
+    try:
+        with db.cursor() as cur:
+            cur.execute("SELECT unit_no, updated_at FROM parking.households WHERE status='verified' ORDER BY updated_at")
+            rows = cur.fetchall()
+        return {
+            "registered": len(rows),
+            "units": [{"unit_no": r[0], "verified_at": r[1].isoformat() if r[1] else None} for r in rows],
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/lottery/assign", tags=["lottery"])
+async def lottery_assign(inp: AssignIn, db = Depends(get_db)):
+    # 核決 #3（2026-12-27）：中籤結果落 DB——住戶端 /bind 以 DB assigned_spots 為準。
+    # 伺服器側防護：spot 限 1~486；同一 spot 不重複發放；僅 verified 戶可中籤（冪等重送同 spot 視為已中）。
+    import json as _json
+    from datetime import datetime, timezone, timedelta
+    cst = timezone(timedelta(hours=8))
+    skipped, assigned = [], []
+    try:
+        with db.cursor() as cur:
+            # 既有已發放 spot（跨戶唯一）
+            cur.execute("SELECT unit_no, assigned_spots FROM parking.households WHERE assigned_spots IS NOT NULL")
+            used_spots = {}
+            for u, blob in cur.fetchall():
+                for a in (_json.loads(blob) if blob else []):
+                    try:
+                        used_spots[int(str(a.get("spot")))] = u
+                    except (ValueError, TypeError):
+                        continue
+            for item in inp.assignments:
+                spot = int(item.spot)
+                if spot < 1 or spot > 486:
+                    skipped.append({"unit_no": item.unit_no, "spot": spot, "reason": "spot 超出 1~486"})
+                    continue
+                if spot in used_spots and used_spots[spot] != item.unit_no:
+                    skipped.append({"unit_no": item.unit_no, "spot": spot, "reason": f"車位已配給 {used_spots[spot]}"})
+                    continue
+                cur.execute("SELECT status, assigned_spots FROM parking.households WHERE unit_no=%s", (item.unit_no,))
+                row = cur.fetchone()
+                if not row:
+                    skipped.append({"unit_no": item.unit_no, "spot": spot, "reason": "查無此戶號"})
+                    continue
+                hstatus, blob = row
+                entries = _json.loads(blob) if blob else []
+                if any(int(str(a.get("spot"))) == spot for a in entries):
+                    assigned.append({"unit_no": item.unit_no, "spot": spot, "note": "已中籤（冪等）"})
+                    continue
+                if hstatus != "verified":
+                    skipped.append({"unit_no": item.unit_no, "spot": spot, "reason": f"戶狀態 {hstatus} 非 verified"})
+                    continue
+                entries.append({"spot": spot, "lottery_time": datetime.now(cst).isoformat(), "mode": "official"})
+                cur.execute(
+                    "UPDATE parking.households SET assigned_spots=%s WHERE unit_no=%s",
+                    (_json.dumps(entries), item.unit_no)
+                )
+                used_spots[spot] = item.unit_no
+                assigned.append({"unit_no": item.unit_no, "spot": spot})
+        db.commit()
+        return {"ok": True, "round_id": inp.round_id, "assigned": assigned, "skipped": skipped}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/stats", tags=["verify"])
 async def stats(db = Depends(get_db)):
     # 核決 #1（2026-12-27）：全體登記統計（跨裝置唯一真相；前端「已登記 N/總數」以此為準）
